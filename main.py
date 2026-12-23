@@ -1,5 +1,5 @@
 from fastapi import FastAPI, HTTPException, Depends
-from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from auth import verify_api_key
 from ingress import (
     list_ingress,
@@ -10,6 +10,7 @@ from ingress import (
     InvalidRuleError,
 )
 from admin import router as admin_router
+from ui import STATIC_DIR, router as ui_router
 
 app = FastAPI(
     title="Cloudflare Manager",
@@ -18,6 +19,8 @@ app = FastAPI(
 )
 
 app.include_router(admin_router)
+app.include_router(ui_router)
+app.mount("/ui/static", StaticFiles(directory=STATIC_DIR), name="ui-static")
 
 
 # ---------------------------------------------------------------------------

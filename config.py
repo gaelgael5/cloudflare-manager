@@ -1,7 +1,8 @@
 import os
 from dotenv import load_dotenv
 
-load_dotenv("/etc/cloudflare-manager/.env")
+ENV_FILE           = os.getenv("ENV_FILE",    "/etc/cloudflare-manager/.env")
+load_dotenv(ENV_FILE)
 
 CONFIG_YML         = os.getenv("CONFIG_YML",  "/etc/cloudflared/config.yml")
 KEYS_FILE          = os.getenv("KEYS_FILE",   "/etc/cloudflare-manager/keys.json")

@@ -33,6 +33,20 @@ CLOUDFLARED_BIN=cloudflared
 
 ---
 
+## Page web
+
+Adresse : `http://<ip-de-la-machine>:8000/ui`
+
+Elle permet de consulter les règles, de lire `config.yml` en brut, de le faire vérifier par `cloudflared tunnel ingress validate` et d'ajouter une règle. L'ajout passe par les mêmes vérifications que l'API.
+
+**Première connexion** : la page demande de choisir un identifiant et un mot de passe. Ils sont enregistrés dans `/etc/cloudflare-manager/.env` (`UI_USER` et `UI_PASSWORD_HASH`), le mot de passe uniquement sous forme de hash.
+
+> Le premier visiteur crée le compte : ouvrez la page dès la fin de l'installation. La création est refusée à travers le tunnel Cloudflare, elle doit se faire depuis le réseau local.
+
+**Mot de passe oublié** : supprimez les lignes `UI_USER` et `UI_PASSWORD_HASH` de `.env`, puis rouvrez la page.
+
+---
+
 ## Gestion des API keys (localhost uniquement)
 
 Ces endpoints ne sont accessibles **que depuis la machine locale**.
