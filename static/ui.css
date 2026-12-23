@@ -43,3 +43,10 @@ a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .message { color: var(--bad); overflow-wrap: anywhere; white-space: pre-line; }
 .message.ok { color: var(--good); }
+.copy-field { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin: 12px 0; }
+.copy-field label { grid-column: 1 / -1; margin: 0; }
+.copy-field input { margin: 0; min-width: 0; }
+.copy { min-width: 8em; background: transparent; color: var(--accent); transition: background .2s, color .2s, border-color .2s; }
+.copy.copied { background: var(--good); border-color: var(--good); color: var(--on-accent); animation: copied .35s ease-out; }
+@keyframes copied { 40% { transform: scale(1.1); } }
+@media (prefers-reduced-motion: reduce) { .copy { transition: none; } .copy.copied { animation: none; } }

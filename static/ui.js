@@ -173,7 +173,7 @@ function onSubmit(form, action) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const message = form.querySelector(".message");
-    const button = form.querySelector("button");
+    const button = form.querySelector("button:not([type=button])");
     say(message, "");
     button.disabled = true;
     try {
@@ -256,6 +256,31 @@ $("git-push").addEventListener("click", async () => {
 for (const id of ["new-key", "git-key", "totp-secret"]) {
   $(id).addEventListener("focus", (event) => event.target.select());
 }
+async function copyField(input) {
+  input.focus();
+  input.select();
+  // navigator.clipboard n'existe qu'en https ou sur localhost
+  if (navigator.clipboard) await navigator.clipboard.writeText(input.value);
+  else if (!document.execCommand("copy")) throw new Error("copy refused");
+}
+
+for (const button of document.querySelectorAll("[data-copy]")) {
+  let timer;
+  button.addEventListener("click", async () => {
+    clearTimeout(timer);
+    button.classList.remove("copied");
+    let copied = true;
+    try { await copyField($(button.dataset.copy)); } catch { copied = false; }
+    void button.offsetWidth;  // relance l'animation à chaque clic
+    button.classList.toggle("copied", copied);
+    button.textContent = copied ? "✓ Copié" : "Fais Ctrl+C";
+    timer = setTimeout(() => {
+      button.classList.remove("copied");
+      button.textContent = "Copier";
+    }, 2000);
+  });
+}
+
 $("show-rules").addEventListener("click", () => showView(false));
 $("show-raw").addEventListener("click", () => showView(true));
 $("refresh").addEventListener("click", async () => {
