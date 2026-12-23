@@ -94,9 +94,11 @@
         <label class="check"><input type="checkbox" name="rights" value="delete"> Supprimer</label>
       </fieldset>
       <p class="message" role="alert" hidden></p>
-      <label id="new-key-row" hidden>Nouvelle clé : copie-la maintenant, elle ne sera plus affichée
+      <div class="copy-field" id="new-key-row" hidden>
+        <label for="new-key">Nouvelle clé : copie-la maintenant, elle ne sera plus affichée</label>
         <input id="new-key" readonly>
-      </label>
+        <button type="button" class="copy" data-copy="new-key">Copier</button>
+      </div>
       <button>Créer la clé</button>
     </form>
   </section>
@@ -112,9 +114,11 @@
     <form id="totp-form" hidden>
       <p>Scanne ce QR code avec Dashlane ou une autre application, puis saisis le code affiché.</p>
       <img id="totp-qr" alt="QR code à scanner">
-      <label>Ou saisis cette clé à la main
+      <div class="copy-field">
+        <label for="totp-secret">Ou saisis cette clé à la main</label>
         <input id="totp-secret" readonly>
-      </label>
+        <button type="button" class="copy" data-copy="totp-secret">Copier</button>
+      </div>
       <label>Code à 6 chiffres
         <input name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="7">
       </label>
@@ -127,9 +131,11 @@
     <h2>Copie sur Git</h2>
     <p id="git-status" class="message" role="status"></p>
     <div id="git-setup" hidden>
-      <label>Clé de déploiement à ajouter au dépôt
+      <div class="copy-field">
+        <label for="git-key">Clé de déploiement à ajouter au dépôt</label>
         <input id="git-key" readonly>
-      </label>
+        <button type="button" class="copy" data-copy="git-key">Copier</button>
+      </div>
       <p class="muted">
         Colle-la dans <a id="git-keys-url" target="_blank" rel="noopener">les réglages du dépôt</a>
         en cochant « Allow write access », puis clique sur « Envoyer sur Git ».
