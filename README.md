@@ -37,7 +37,7 @@ CLOUDFLARED_BIN=cloudflared
 
 Adresse : `http://<ip-de-la-machine>:8000/ui`
 
-Elle permet de consulter les règles, de lire `config.yml` en brut, de le faire vérifier par `cloudflared tunnel ingress validate` et d'ajouter une règle. Elle permet aussi de créer des clés d'API (nom et durée : 3 mois, 6 mois, 1 an ou sans expiration) ; la clé n'est affichée qu'une fois. L'ajout d'une règle passe par les mêmes vérifications que l'API.
+Elle permet de consulter les règles, de lire `config.yml` en brut, de le faire vérifier par `cloudflared tunnel ingress validate` et d'ajouter une règle. Elle permet aussi de créer des clés d'API (nom et durée : 3 mois, 6 mois, 1 an ou sans expiration) ; la clé n'est affichée qu'une fois. Règles et clés peuvent y être supprimées, après confirmation. L'ajout d'une règle passe par les mêmes vérifications que l'API.
 
 **Première connexion** : la page demande de choisir un identifiant et un mot de passe. Ils sont enregistrés dans `/etc/cloudflare-manager/.env` (`UI_USER` et `UI_PASSWORD_HASH`), le mot de passe uniquement sous forme de hash.
 

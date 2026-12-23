@@ -219,9 +219,10 @@ def _ensure_catchall(rules: list):
         rules.append(_catchall_rule())
 
 
-def _find_rule_index(rules: list, hostname: str) -> int | None:
+def _find_rule_index(rules: list, hostname: str, path: str | None = None) -> int | None:
+    """`path` précise laquelle choisir si plusieurs règles ont la même adresse ("" : sans chemin)."""
     for i, rule in enumerate(rules):
-        if rule.get("hostname") == hostname:
+        if rule.get("hostname") == hostname and path in (None, rule.get("path") or ""):
             return i
     return None
 
@@ -301,11 +302,11 @@ def update_ingress(hostname: str, payload: dict, force: bool = False) -> dict:
         return new_rule
 
 
-def delete_ingress(hostname: str) -> dict:
+def delete_ingress(hostname: str, path: str | None = None) -> dict:
     with _lock:
         data = _read_config()
         rules = _get_rules(data)
-        idx = _find_rule_index(rules, hostname)
+        idx = _find_rule_index(rules, hostname, path)
         if idx is None:
             raise ValueError(f"Rule for '{hostname}' not found.")
 
