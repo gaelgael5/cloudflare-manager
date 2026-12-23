@@ -34,6 +34,10 @@ class UnreachableTargetError(InvalidRuleError):
     """La cible ne répond pas ; `force` permet de passer outre."""
 
 
+class NotRestartedError(RuntimeError):
+    """Le test de la config a échoué : le service n'a pas été touché."""
+
+
 # ---------------------------------------------------------------------------
 # Backup
 # ---------------------------------------------------------------------------
@@ -121,6 +125,16 @@ def _check_target(service: str):
 
 
 def _restart_cloudflared():
+    """
+    Seul endroit qui redémarre le tunnel. La config en place est toujours testée
+    juste avant : si le test échoue, le service n'est pas touché.
+    """
+    try:
+        valid, output = _run_validation(CONFIG_YML)
+    except RuntimeError as e:
+        raise NotRestartedError(f"{CLOUDFLARED_SVC} was not restarted: {e}")
+    if not valid:
+        raise NotRestartedError(f"{CLOUDFLARED_SVC} was not restarted, invalid config: {output}")
     result = subprocess.run(
         ["systemctl", "restart", CLOUDFLARED_SVC],
         capture_output=True, text=True
@@ -172,6 +186,8 @@ def _apply_config(data: dict, message: str, target: str | None = None):
         _restart_cloudflared()
     except RuntimeError as error:
         shutil.copyfile(bak_path, config_path)
+        if isinstance(error, NotRestartedError):  # le tunnel tourne toujours avec l'ancienne
+            raise RuntimeError(f"{error}. Previous config restored.")
         try:
             _restart_cloudflared()
         except RuntimeError as again:

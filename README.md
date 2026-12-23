@@ -188,6 +188,8 @@ curl -s -X DELETE http://localhost:8000/ingress/wiki-projet1.yoops.org \
 3. **Cible** (ajout et mise à jour) : l'hôte et le port de `service` doivent accepter une connexion. Sinon : `422`, rien n'est écrit. Pour déclarer une règle avant de démarrer le service, ajouter `?force=true` à l'URL.
 4. **Retour arrière** : si cloudflared ne redémarre pas, l'ancienne config est restaurée et l'API répond `500`.
 
+Un redémarrage du tunnel est **toujours** précédé de cette validation, retour arrière compris. Si elle échoue, le service n'est pas redémarré.
+
 ---
 
 ## Accès d'un agent par code TOTP
