@@ -1,9 +1,32 @@
 import os
 import shutil
+import socket
 import subprocess
+import tempfile
+import threading
+import time
 import yaml
 from datetime import datetime, timedelta
-from config import CONFIG_YML, BAK_DIR, BAK_RETENTION_DAYS, CLOUDFLARED_SVC
+from urllib.parse import urlsplit
+from config import (
+    CONFIG_YML, BAK_DIR, BAK_RETENTION_DAYS, CLOUDFLARED_SVC, CLOUDFLARED_BIN,
+)
+
+# Une seule modification à la fois : lecture, écriture et redémarrage forment un tout.
+_lock = threading.Lock()
+
+# Délai avant de vérifier que cloudflared est resté debout après un redémarrage.
+RESTART_CHECK_DELAY = 2
+
+PROBE_TIMEOUT = 3
+DEFAULT_PORTS = {
+    "http": 80, "ws": 80, "https": 443, "wss": 443,
+    "ssh": 22, "rdp": 3389, "smb": 445, "tcp": None,
+}
+
+
+class InvalidRuleError(Exception):
+    """La règle est refusée ; config.yml n'a pas été modifié."""
 
 
 # ---------------------------------------------------------------------------
@@ -15,6 +38,9 @@ def _backup_config():
     ts = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
     bak_path = os.path.join(BAK_DIR, f"config.yml.{ts}.bak")
     shutil.copy2(CONFIG_YML, bak_path)
+    # copy2 reprend la date de l'original : sans ça, le backup d'une config
+    # ancienne serait purgé aussitôt créé.
+    os.utime(bak_path)
     _purge_old_backups()
     return bak_path
 
@@ -39,20 +65,100 @@ def _read_config() -> dict:
         return yaml.safe_load(f) or {}
 
 
-def _write_config(data: dict):
-    _backup_config()
-    with open(CONFIG_YML, "w") as f:
-        yaml.dump(data, f, default_flow_style=False, allow_unicode=True)
+def _validate_config(path: str):
+    """Fait valider les règles par cloudflared lui-même."""
+    try:
+        result = subprocess.run(
+            [CLOUDFLARED_BIN, "tunnel", "--config", path, "ingress", "validate"],
+            capture_output=True, text=True, timeout=15
+        )
+    except FileNotFoundError:
+        raise RuntimeError(
+            f"'{CLOUDFLARED_BIN}' not found, cannot validate the config. "
+            "Set CLOUDFLARED_BIN in .env."
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("cloudflared validation timed out")
+    if result.returncode != 0:
+        output = (result.stderr.strip() or result.stdout.strip())
+        raise InvalidRuleError(f"Invalid config: {output}")
 
 
-def _restart_cloudflared() -> str:
+def _check_target(service: str):
+    """Vérifie que la cible accepte les connexions (détecte ex. :800 au lieu de :80)."""
+    try:
+        url = urlsplit(service)
+        host, port = url.hostname, url.port
+    except ValueError as e:
+        raise InvalidRuleError(f"Invalid service '{service}': {e}")
+    if url.scheme not in DEFAULT_PORTS or not host:
+        return  # http_status:404, unix:/..., hello_world : rien à joindre
+    if port is None:
+        port = DEFAULT_PORTS[url.scheme]
+    if port is None:
+        return
+    try:
+        socket.create_connection((host, port), timeout=PROBE_TIMEOUT).close()
+    except OSError as e:
+        raise InvalidRuleError(
+            f"Target {host}:{port} is unreachable ({e}). "
+            "Use ?force=true to save the rule anyway."
+        )
+
+
+def _restart_cloudflared():
     result = subprocess.run(
         ["systemctl", "restart", CLOUDFLARED_SVC],
         capture_output=True, text=True
     )
     if result.returncode != 0:
         raise RuntimeError(f"systemctl restart failed: {result.stderr.strip()}")
-    return "restarted"
+    # Selon le type d'unité, restart peut réussir alors que le process meurt juste après.
+    time.sleep(RESTART_CHECK_DELAY)
+    result = subprocess.run(
+        ["systemctl", "is-active", CLOUDFLARED_SVC],
+        capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"{CLOUDFLARED_SVC} is not running after restart: {result.stdout.strip()}"
+        )
+
+
+def _apply_config(data: dict, target: str | None = None):
+    """
+    Valide, sauvegarde, écrit puis redémarre cloudflared.
+    Si le redémarrage échoue, l'ancienne config est restaurée.
+    """
+    config_path = os.path.realpath(CONFIG_YML)
+    fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(config_path), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            yaml.dump(data, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+        _validate_config(tmp_path)
+        if target is not None:
+            _check_target(target)
+
+        bak_path = _backup_config()
+        st = os.stat(config_path)
+        os.chown(tmp_path, st.st_uid, st.st_gid)
+        os.chmod(tmp_path, st.st_mode & 0o7777)
+        os.replace(tmp_path, config_path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+    try:
+        _restart_cloudflared()
+    except RuntimeError as error:
+        shutil.copyfile(bak_path, config_path)
+        try:
+            _restart_cloudflared()
+        except RuntimeError as again:
+            raise RuntimeError(
+                f"{error}. Previous config restored, but cloudflared still fails: {again}"
+            )
+        raise RuntimeError(f"{error}. Previous config restored.")
 
 
 # ---------------------------------------------------------------------------
@@ -67,8 +173,37 @@ def _catchall_rule() -> dict:
     return {"service": "http_status:404"}
 
 
-def _is_catchall(rule: dict) -> bool:
-    return "hostname" not in rule
+def _covers(rule: dict, hostname: str) -> bool:
+    """Vrai si `rule` capte tout le trafic de `hostname` (joker ou catch-all)."""
+    if rule.get("path"):
+        return False  # ne capte qu'une partie des URL
+    pattern = rule.get("hostname") or "*"
+    if pattern == "*":
+        return True
+    return (
+        pattern.startswith("*.")
+        and pattern != hostname
+        and hostname.endswith(pattern[1:])
+    )
+
+
+def _insert_rule(rules: list, rule: dict):
+    """
+    cloudflared applique la première règle qui correspond : la nouvelle règle
+    passe donc juste avant la première qui la masquerait. L'ordre des règles
+    existantes ne change pas.
+    """
+    for i, existing in enumerate(rules):
+        if _covers(existing, rule["hostname"]):
+            rules.insert(i, rule)
+            return
+    rules.append(rule)
+
+
+def _ensure_catchall(rules: list):
+    last = rules[-1] if rules else None
+    if last is None or last.get("path") or (last.get("hostname") or "*") != "*":
+        rules.append(_catchall_rule())
 
 
 def _find_rule_index(rules: list, hostname: str) -> int | None:
@@ -110,67 +245,55 @@ def get_ingress(hostname: str) -> dict:
     return rules[idx]
 
 
-def add_ingress(payload: dict) -> dict:
+def add_ingress(payload: dict, force: bool = False) -> dict:
     hostname = payload.get("hostname")
     if not hostname:
         raise ValueError("hostname is required")
 
-    data = _read_config()
-    rules = _get_rules(data)
+    with _lock:
+        data = _read_config()
+        rules = _get_rules(data)
 
-    if _find_rule_index(rules, hostname) is not None:
-        raise ValueError(f"Rule for '{hostname}' already exists. Use PUT to update.")
+        if _find_rule_index(rules, hostname) is not None:
+            raise ValueError(f"Rule for '{hostname}' already exists. Use PUT to update.")
 
-    # Sépare les catch-all des règles nommées
-    named  = [r for r in rules if not _is_catchall(r)]
-    others = [r for r in rules if _is_catchall(r)]
+        new_rule = _clean_rule(payload)
+        _insert_rule(rules, new_rule)
+        _ensure_catchall(rules)
 
-    new_rule = _clean_rule(payload)
-    named.append(new_rule)
-
-    # Garantit toujours un catch-all en fin de fichier
-    if not others:
-        others = [_catchall_rule()]
-
-    data["ingress"] = named + others
-    _write_config(data)
-    _restart_cloudflared()
-    return new_rule
+        data["ingress"] = rules
+        _apply_config(data, None if force else str(new_rule.get("service", "")))
+        return new_rule
 
 
-def update_ingress(hostname: str, payload: dict) -> dict:
-    data = _read_config()
-    rules = _get_rules(data)
-    idx = _find_rule_index(rules, hostname)
-    if idx is None:
-        raise ValueError(f"Rule for '{hostname}' not found.")
+def update_ingress(hostname: str, payload: dict, force: bool = False) -> dict:
+    with _lock:
+        data = _read_config()
+        rules = _get_rules(data)
+        idx = _find_rule_index(rules, hostname)
+        if idx is None:
+            raise ValueError(f"Rule for '{hostname}' not found.")
 
-    payload["hostname"] = hostname
-    new_rule = _clean_rule(payload)
-    rules[idx] = new_rule
+        payload["hostname"] = hostname
+        new_rule = _clean_rule(payload)
+        rules[idx] = new_rule
 
-    data["ingress"] = rules
-    _write_config(data)
-    _restart_cloudflared()
-    return new_rule
+        data["ingress"] = rules
+        _apply_config(data, None if force else str(new_rule.get("service", "")))
+        return new_rule
 
 
 def delete_ingress(hostname: str) -> dict:
-    data = _read_config()
-    rules = _get_rules(data)
-    idx = _find_rule_index(rules, hostname)
-    if idx is None:
-        raise ValueError(f"Rule for '{hostname}' not found.")
+    with _lock:
+        data = _read_config()
+        rules = _get_rules(data)
+        idx = _find_rule_index(rules, hostname)
+        if idx is None:
+            raise ValueError(f"Rule for '{hostname}' not found.")
 
-    removed = rules.pop(idx)
+        removed = rules.pop(idx)
+        _ensure_catchall(rules)
 
-    # Garantit toujours un catch-all
-    named  = [r for r in rules if not _is_catchall(r)]
-    others = [r for r in rules if _is_catchall(r)]
-    if not others:
-        others = [_catchall_rule()]
-
-    data["ingress"] = named + others
-    _write_config(data)
-    _restart_cloudflared()
-    return removed
+        data["ingress"] = rules
+        _apply_config(data)
+        return removed
