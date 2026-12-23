@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import datetime, timezone
 from fastapi import HTTPException, Request, Security
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from config import KEYS_FILE
@@ -23,6 +24,12 @@ def _load_keys() -> list[dict]:
         return json.load(f)
 
 
+def is_expired(entry: dict) -> bool:
+    """Une clé sans date d'expiration est valable indéfiniment."""
+    expires_at = entry.get("expires_at")
+    return bool(expires_at) and datetime.fromisoformat(expires_at) <= datetime.now(timezone.utc)
+
+
 def verify_api_key(credentials: HTTPAuthorizationCredentials | None = Security(security)):
     if credentials is None:
         raise HTTPException(
@@ -34,5 +41,7 @@ def verify_api_key(credentials: HTTPAuthorizationCredentials | None = Security(s
     keys = _load_keys()
     for entry in keys:
         if entry.get("active", False) and entry.get("key") == token:
+            if is_expired(entry):
+                raise HTTPException(status_code=401, detail="Expired API key")
             return entry["label"]
     raise HTTPException(status_code=401, detail="Invalid or inactive API key")

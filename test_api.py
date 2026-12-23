@@ -6,6 +6,8 @@ import json
 import os
 import shutil
 import socket
+import uuid
+from datetime import datetime, timedelta, timezone
 import tempfile
 import pytest
 from unittest.mock import patch, MagicMock
@@ -55,6 +57,7 @@ def _reset_state():
 import importlib, config as cfg
 importlib.reload(cfg)
 
+import admin
 import ingress
 import ui
 from main import app
@@ -607,3 +610,51 @@ def test_every_change_keeps_its_own_backup():
         client.put("/ingress/a.yoops.org", headers=AUTH, json={"service": "http://c:1"})
         client.delete("/ingress/a.yoops.org", headers=AUTH)
     assert len(set(os.listdir(BAK_DIR)) - before) == 3
+
+
+# ---------------------------------------------------------------------------
+# Clés d'API : durée et création depuis la page
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("start, months, expected", [
+    ("2026-12-23", 3, "2027-03-23"),
+    ("2026-11-30", 3, "2027-02-28"),
+    ("2026-06-30", 6, "2026-12-30"),
+    ("2028-02-29", 12, "2029-02-28"),
+])
+def test_add_months(start, months, expected):
+    assert admin._add_months(datetime.fromisoformat(start), months).date().isoformat() == expected
+
+
+@pytest.mark.parametrize("duration", ["3m", "6m", "1y", "infinite"])
+def test_create_key_from_page(web, duration):
+    body = {"label": "agflow", "duration": duration}
+    assert web.post("/ui/api/keys", json=body).status_code == 401
+    assert web.get("/ui/api/keys").status_code == 401
+    web.post("/ui/api/setup", json=ACCOUNT)
+    r = web.post("/ui/api/keys", json=body)
+    assert r.status_code == 201
+    key = r.json()["key"]
+    assert str(uuid.UUID(key)) == key
+    assert (r.json()["expires_at"] is None) == (duration == "infinite")
+    assert client.get("/ingress", headers={"Authorization": f"Bearer {key}"}).status_code == 200
+    # Ni doublon, ni valeur de clé dans la liste
+    assert web.post("/ui/api/keys", json=body).status_code == 409
+    assert key not in web.get("/ui/api/keys").text
+
+
+def test_invalid_key_request_is_refused(web):
+    web.post("/ui/api/setup", json=ACCOUNT)
+    assert web.post("/ui/api/keys", json={"label": "a", "duration": "2m"}).status_code == 422
+    assert web.post("/ui/api/keys", json={"label": "a/b", "duration": "3m"}).status_code == 422
+
+
+def test_expired_key_is_refused(web):
+    now = datetime.now(timezone.utc)
+    for label, delta in (("old", -1), ("fresh", 1)):
+        with open(KEYS_FILE, "w") as f:
+            json.dump([{"key": "k", "label": label, "active": True,
+                        "expires_at": (now + timedelta(minutes=delta)).isoformat()}], f)
+        r = client.get("/ingress", headers={"Authorization": "Bearer k"})
+        assert r.status_code == (401 if label == "old" else 200)
+        assert client.get("/admin/keys").json()[0]["expired"] is (label == "old")

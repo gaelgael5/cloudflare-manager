@@ -64,6 +64,34 @@
       <button>Ajouter et redémarrer le tunnel</button>
     </form>
   </section>
+
+  <section>
+    <h2>Clés d'API</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Nom</th><th>Expire le</th><th>État</th></tr></thead>
+        <tbody id="keys"></tbody>
+      </table>
+    </div>
+    <form id="key-form">
+      <div class="grid">
+        <label>Nom <input name="label" required maxlength="64" pattern="[A-Za-z0-9_.\-]+" title="Lettres, chiffres, point, tiret et tiret bas" autocapitalize="none" spellcheck="false"></label>
+        <label>Durée
+          <select name="duration">
+            <option value="3m">3 mois</option>
+            <option value="6m">6 mois</option>
+            <option value="1y">1 an</option>
+            <option value="infinite">Sans expiration</option>
+          </select>
+        </label>
+      </div>
+      <p class="message" role="alert" hidden></p>
+      <label id="new-key-row" hidden>Nouvelle clé : copie-la maintenant, elle ne sera plus affichée
+        <input id="new-key" readonly>
+      </label>
+      <button>Créer la clé</button>
+    </form>
+  </section>
 </main>
 </body>
 </html>
