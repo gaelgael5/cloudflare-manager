@@ -29,6 +29,10 @@ class InvalidRuleError(Exception):
     """La règle est refusée ; config.yml n'a pas été modifié."""
 
 
+class UnreachableTargetError(InvalidRuleError):
+    """La cible ne répond pas ; `force` permet de passer outre."""
+
+
 # ---------------------------------------------------------------------------
 # Backup
 # ---------------------------------------------------------------------------
@@ -37,6 +41,10 @@ def _backup_config():
     os.makedirs(BAK_DIR, exist_ok=True)
     ts = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
     bak_path = os.path.join(BAK_DIR, f"config.yml.{ts}.bak")
+    n = 1
+    while os.path.exists(bak_path):  # deux modifications dans la même seconde
+        n += 1
+        bak_path = os.path.join(BAK_DIR, f"config.yml.{ts}-{n}.bak")
     shutil.copy2(CONFIG_YML, bak_path)
     # copy2 reprend la date de l'original : sans ça, le backup d'une config
     # ancienne serait purgé aussitôt créé.
@@ -65,8 +73,8 @@ def _read_config() -> dict:
         return yaml.safe_load(f) or {}
 
 
-def _validate_config(path: str):
-    """Fait valider les règles par cloudflared lui-même."""
+def _run_validation(path: str) -> tuple[bool, str]:
+    """Lance `cloudflared tunnel ingress validate` : (valide ?, sortie de la commande)."""
     try:
         result = subprocess.run(
             [CLOUDFLARED_BIN, "tunnel", "--config", path, "ingress", "validate"],
@@ -79,8 +87,13 @@ def _validate_config(path: str):
         )
     except subprocess.TimeoutExpired:
         raise RuntimeError("cloudflared validation timed out")
-    if result.returncode != 0:
-        output = (result.stderr.strip() or result.stdout.strip())
+    output = "\n".join(o.strip() for o in (result.stdout, result.stderr) if o.strip())
+    return result.returncode == 0, output
+
+
+def _validate_config(path: str):
+    valid, output = _run_validation(path)
+    if not valid:
         raise InvalidRuleError(f"Invalid config: {output}")
 
 
@@ -100,7 +113,7 @@ def _check_target(service: str):
     try:
         socket.create_connection((host, port), timeout=PROBE_TIMEOUT).close()
     except OSError as e:
-        raise InvalidRuleError(
+        raise UnreachableTargetError(
             f"Target {host}:{port} is unreachable ({e}). "
             "Use ?force=true to save the rule anyway."
         )
@@ -234,6 +247,11 @@ def _clean_rule(payload: dict) -> dict:
 
 def list_ingress() -> dict:
     return _read_config()
+
+
+def check_config() -> tuple[bool, str]:
+    """Valide le config.yml en place, sans rien modifier."""
+    return _run_validation(CONFIG_YML)
 
 
 def get_ingress(hostname: str) -> dict:

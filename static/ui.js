@@ -1,0 +1,151 @@
+const $ = (id) => document.getElementById(id);
+let configured = false;
+
+async function api(path, body) {
+  const options = { headers: { "X-Requested-With": "cloudflare-manager" } };
+  if (body) {
+    options.method = "POST";
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  let response;
+  try {
+    response = await fetch("/ui/api/" + path, options);
+  } catch {
+    throw new Error("Connexion perdue. Si tu passes par le tunnel, il est peut-être en train de redémarrer : actualise dans quelques secondes pour voir le résultat.");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 401 && path !== "login") showAuth();
+    const detail = Array.isArray(data.detail)
+      ? "Valeur refusée : " + data.detail.map((d) => d.loc.at(-1)).join(", ")
+      : data.detail;
+    throw new Error(detail || `Erreur ${response.status}`);
+  }
+  return data;
+}
+
+function say(element, text, ok = false) {
+  element.textContent = text;
+  element.classList.toggle("ok", ok);
+  element.hidden = !text;
+}
+
+function showAuth() {
+  $("app").hidden = $("logout").hidden = true;
+  $("auth").hidden = false;
+  $("auth-title").textContent = configured ? "Connexion" : "Première connexion";
+  $("auth-help").textContent = configured ? ""
+    : "Choisis l'identifiant et le mot de passe (10 caractères minimum) de cette page.";
+  $("auth-submit").textContent = configured ? "Se connecter" : "Créer le compte";
+  $("confirm-row").hidden = configured;
+  const form = $("auth-form");
+  form.confirm.required = !configured;
+  form.password.minLength = configured ? 0 : 10;
+  form.password.autocomplete = configured ? "current-password" : "new-password";
+}
+
+function renderRules(rules) {
+  $("rules").replaceChildren(...rules.map((rule, i) => {
+    const row = document.createElement("tr");
+    const options = rule.originRequest
+      ? Object.entries(rule.originRequest).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join(", ") : "—";
+    for (const value of [i + 1, rule.hostname || "(tout le reste)", rule.service, rule.path || "—", options]) {
+      row.insertCell().textContent = value;
+    }
+    return row;
+  }));
+}
+
+async function loadConfig() {
+  const { raw, rules } = await api("config");
+  renderRules(rules);
+  $("raw-view").textContent = raw;
+  $("auth").hidden = true;
+  $("app").hidden = $("logout").hidden = false;
+}
+
+function showView(raw) {
+  $("raw-view").hidden = !raw;
+  $("rules-view").hidden = raw;
+  $("show-raw").setAttribute("aria-pressed", raw);
+  $("show-rules").setAttribute("aria-pressed", !raw);
+}
+
+function onSubmit(form, action) {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const message = form.querySelector(".message");
+    const button = form.querySelector("button");
+    say(message, "");
+    button.disabled = true;
+    try {
+      await action(form, message);
+    } catch (error) {
+      say(message, error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+onSubmit($("auth-form"), async (form) => {
+  if (!configured && form.password.value !== form.confirm.value) {
+    throw new Error("Les deux mots de passe sont différents.");
+  }
+  say($("check-result"), "");
+  await api(configured ? "login" : "setup",
+    { username: form.username.value, password: form.password.value });
+  configured = true;
+  form.reset();
+  say($("app-message"), "");
+  await loadConfig();
+});
+
+onSubmit($("rule-form"), async (form, message) => {
+  const rule = await api("rules", {
+    hostname: form.hostname.value,
+    service: form.service.value,
+    path: form.path.value,
+    no_tls_verify: form.no_tls_verify.checked,
+    force: form.force.checked,
+  });
+  form.reset();
+  say($("check-result"), "");
+  say(message, `Règle ajoutée : ${rule.hostname}`, true);
+  await loadConfig();
+});
+
+$("show-rules").addEventListener("click", () => showView(false));
+$("show-raw").addEventListener("click", () => showView(true));
+$("refresh").addEventListener("click", async () => {
+  say($("app-message"), "");
+  try { await loadConfig(); } catch (error) { say($("app-message"), error.message); }
+});
+$("check").addEventListener("click", async () => {
+  const button = $("check");
+  button.disabled = true;
+  say($("check-result"), "");
+  try {
+    const { valid, output } = await api("check", {});
+    say($("check-result"), (valid ? "Config valide" : "Config invalide") + "\n" + output, valid);
+  } catch (error) {
+    say($("check-result"), error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+$("logout").addEventListener("click", async () => {
+  try { await api("logout", {}); showAuth(); } catch (error) { say($("app-message"), error.message); }
+});
+
+(async () => {
+  try {
+    const state = await api("state");
+    configured = state.configured;
+    if (state.authenticated) await loadConfig(); else showAuth();
+  } catch (error) {
+    $("app").hidden = false;
+    say($("app-message"), error.message);
+  }
+})();

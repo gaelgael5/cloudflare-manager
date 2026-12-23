@@ -1,11 +1,19 @@
 import json
 import os
-from fastapi import HTTPException, Security
+from fastapi import HTTPException, Request, Security
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from config import KEYS_FILE
 
 # auto_error=False : sans clé, HTTPBearer répondrait 403 au lieu de 401
 security = HTTPBearer(auto_error=False)
+
+
+def came_through_tunnel(request: Request) -> bool:
+    """
+    cloudflared tourne sur cette machine : une requête venue d'Internet arrive
+    donc depuis 127.0.0.1. Cloudflare y ajoute toujours ces en-têtes.
+    """
+    return "cf-ray" in request.headers or "cf-connecting-ip" in request.headers
 
 
 def _load_keys() -> list[dict]:

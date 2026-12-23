@@ -2,12 +2,15 @@ import json
 import os
 import secrets
 from fastapi import APIRouter, HTTPException, Request
+from auth import came_through_tunnel
 from config import KEYS_FILE
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 
 def _require_localhost(request: Request):
+    if came_through_tunnel(request):
+        raise HTTPException(status_code=403, detail="Admin endpoints are localhost only")
     if os.getenv("TESTING") == "1":
         return
     client_ip = request.client.host

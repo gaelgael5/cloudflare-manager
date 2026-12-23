@@ -19,6 +19,9 @@ CONFIG_YML  = os.path.join(TEMP_DIR, "config.yml")
 KEYS_FILE   = os.path.join(TEMP_DIR, "keys.json")
 BAK_DIR     = os.path.join(TEMP_DIR, "backups")
 
+ENV_FILE    = os.path.join(TEMP_DIR, ".env")
+
+os.environ["ENV_FILE"]    = ENV_FILE
 os.environ["CONFIG_YML"]  = CONFIG_YML
 os.environ["KEYS_FILE"]   = KEYS_FILE
 os.environ["BAK_DIR"]     = BAK_DIR
@@ -53,6 +56,7 @@ import importlib, config as cfg
 importlib.reload(cfg)
 
 import ingress
+import ui
 from main import app
 
 client = TestClient(app)
@@ -490,3 +494,116 @@ def test_failed_restart_restores_previous_config(failing):
     assert "Previous config restored" in r.json()["detail"]
     assert _read() == WILDCARD_CONFIG
     assert calls.count("restart") == 2
+
+
+# ---------------------------------------------------------------------------
+# Page web
+# ---------------------------------------------------------------------------
+
+PAGE = {"X-Requested-With": "cloudflare-manager"}
+ACCOUNT = {"username": "gael", "password": "un-mot-de-passe'#$"}
+
+
+@pytest.fixture
+def web():
+    """Navigateur neuf sur une installation sans compte."""
+    _write(WILDCARD_CONFIG)
+    with open(ENV_FILE, "w") as f:
+        f.write("API_PORT=8000")
+    ui._sessions.clear()
+    ui._failures.clear()
+    return TestClient(app, headers=PAGE)
+
+
+def test_first_connection_stores_account_in_env(web):
+    assert web.get("/ui").status_code == 200
+    assert web.get("/ui/static/ui.js").status_code == 200
+    assert web.get("/ui/api/state").json() == {"configured": False, "authenticated": False}
+    assert web.post("/ui/api/setup", json=ACCOUNT).status_code == 200
+    assert web.get("/ui/api/state").json() == {"configured": True, "authenticated": True}
+    with open(ENV_FILE) as f:
+        env = f.read()
+    assert "API_PORT=8000\n" in env
+    assert "UI_USER='gael'" in env
+    assert ACCOUNT["password"] not in env
+    # Un second visiteur ne peut pas remplacer le compte
+    assert web.post("/ui/api/setup", json=ACCOUNT).status_code == 409
+
+
+def test_login_and_logout(web):
+    web.post("/ui/api/setup", json=ACCOUNT)
+    web.post("/ui/api/logout")
+    assert web.get("/ui/api/config").status_code == 401
+    assert web.post("/ui/api/login", json={**ACCOUNT, "password": "faux"}).status_code == 401
+    assert web.post("/ui/api/login", json={**ACCOUNT, "username": "autre"}).status_code == 401
+    assert web.post("/ui/api/login", json=ACCOUNT).status_code == 200
+    assert web.get("/ui/api/config").json()["raw"] == WILDCARD_CONFIG
+
+
+def test_login_before_setup_is_refused(web):
+    assert web.post("/ui/api/login", json=ACCOUNT).status_code == 401
+
+
+def test_login_is_blocked_after_too_many_failures(web):
+    web.post("/ui/api/setup", json=ACCOUNT)
+    for _ in range(ui.MAX_FAILURES):
+        assert web.post("/ui/api/login", json={**ACCOUNT, "password": "x"}).status_code == 401
+    assert web.post("/ui/api/login", json=ACCOUNT).status_code == 429
+
+
+def test_expired_session_is_refused(web):
+    web.post("/ui/api/setup", json=ACCOUNT)
+    for token in ui._sessions:
+        ui._sessions[token] = 0
+    assert web.get("/ui/api/config").status_code == 401
+
+
+def test_add_rule_from_page(web):
+    rule = {"hostname": "new.yoops.org", "service": "https://192.168.10.20:8443",
+            "path": "", "no_tls_verify": True}
+    assert web.post("/ui/api/rules", json=rule).status_code == 401
+    web.post("/ui/api/setup", json=ACCOUNT)
+    with patch("ingress._restart_cloudflared"):
+        r = web.post("/ui/api/rules", json=rule)
+        assert web.post("/ui/api/rules", json=rule).status_code == 409
+    assert r.status_code == 201
+    assert r.json() == {"hostname": "new.yoops.org", "service": "https://192.168.10.20:8443",
+                        "originRequest": {"noTLSVerify": True}}
+    assert _hostnames() == ["vpn.yoops.org", "new.yoops.org", "*.yoops.org", None]
+
+
+def test_forged_request_is_refused(web):
+    web.post("/ui/api/setup", json=ACCOUNT)
+    r = web.post("/ui/api/rules", json={"hostname": "a.b", "service": "http://c"},
+                 headers={"X-Requested-With": ""})
+    assert r.status_code == 403
+
+
+def test_setup_and_admin_are_refused_through_tunnel(web):
+    tunnel = {"CF-Connecting-IP": "203.0.113.5"}
+    assert web.post("/ui/api/setup", json=ACCOUNT, headers=tunnel).status_code == 403
+    assert web.get("/admin/keys", headers=tunnel).status_code == 403
+
+
+@pytest.mark.skipif(not shutil.which("cloudflared"), reason="cloudflared absent")
+def test_check_button_runs_cloudflared(web):
+    assert web.post("/ui/api/check").status_code == 401
+    web.post("/ui/api/setup", json=ACCOUNT)
+    r = web.post("/ui/api/check").json()
+    assert r["valid"] is True and "OK" in r["output"]
+    broken = WILDCARD_CONFIG.replace("  - service: http_status:404\n", "")
+    with open(CONFIG_YML, "w") as f:
+        f.write(broken)
+    r = web.post("/ui/api/check").json()
+    assert r["valid"] is False and "last ingress rule" in r["output"]
+    assert _read() == broken
+
+
+def test_every_change_keeps_its_own_backup():
+    _write(WILDCARD_CONFIG)
+    before = set(os.listdir(BAK_DIR))
+    with patch("ingress._restart_cloudflared"):
+        _post("a.yoops.org")
+        client.put("/ingress/a.yoops.org", headers=AUTH, json={"service": "http://c:1"})
+        client.delete("/ingress/a.yoops.org", headers=AUTH)
+    assert len(set(os.listdir(BAK_DIR)) - before) == 3

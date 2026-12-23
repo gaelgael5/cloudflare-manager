@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cloudflare Manager</title>
+<link rel="stylesheet" href="/ui/static/ui.css">
+<script src="/ui/static/ui.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Cloudflare Manager</h1>
+  <button id="logout" class="quiet" hidden>Se déconnecter</button>
+</header>
+
+<main id="auth" class="narrow" hidden>
+  <form id="auth-form">
+    <h2 id="auth-title"></h2>
+    <p id="auth-help" class="muted"></p>
+    <label>Identifiant <input name="username" autocomplete="username" required maxlength="64"></label>
+    <label>Mot de passe <input name="password" type="password" required maxlength="256"></label>
+    <label id="confirm-row">Confirmer le mot de passe <input name="confirm" type="password" autocomplete="new-password"></label>
+    <p class="message" role="alert" hidden></p>
+    <button id="auth-submit"></button>
+  </form>
+</main>
+
+<main id="app" hidden>
+  <p id="app-message" class="message" role="status" hidden></p>
+
+  <section>
+    <div class="bar">
+      <div role="group" aria-label="Affichage">
+        <button id="show-rules" class="tab" aria-pressed="true">Règles</button>
+        <button id="show-raw" class="tab" aria-pressed="false">Fichier brut</button>
+      </div>
+      <div>
+        <button id="check" class="quiet">Vérifier la config</button>
+        <button id="refresh" class="quiet">Actualiser</button>
+      </div>
+    </div>
+    <p id="check-result" class="message" role="status" hidden></p>
+    <div id="rules-view" class="scroll">
+      <table>
+        <thead><tr><th>#</th><th>Adresse</th><th>Cible</th><th>Chemin</th><th>Options</th></tr></thead>
+        <tbody id="rules"></tbody>
+      </table>
+      <p class="muted">Cloudflare applique la première règle qui correspond, de haut en bas.</p>
+    </div>
+    <pre id="raw-view" class="scroll" tabindex="0" hidden></pre>
+  </section>
+
+  <section>
+    <form id="rule-form">
+      <h2>Ajouter une règle</h2>
+      <div class="grid">
+        <label>Adresse publique <input name="hostname" required placeholder="app.exemple.org" autocapitalize="none" spellcheck="false"></label>
+        <label>Cible interne <input name="service" required placeholder="http://192.168.1.10:8080" autocapitalize="none" spellcheck="false"></label>
+        <label>Chemin (facultatif) <input name="path" placeholder="^/api" autocapitalize="none" spellcheck="false"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="no_tls_verify"> Ne pas vérifier le certificat de la cible (https interne)</label>
+      <label class="check"><input type="checkbox" name="force"> Enregistrer même si la cible ne répond pas</label>
+      <p class="message" role="alert" hidden></p>
+      <button>Ajouter et redémarrer le tunnel</button>
+    </form>
+  </section>
+</main>
+</body>
+</html>
