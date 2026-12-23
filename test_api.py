@@ -503,7 +503,30 @@ def test_failed_restart_restores_previous_config(failing):
     assert r.status_code == 500
     assert "Previous config restored" in r.json()["detail"]
     assert _read() == WILDCARD_CONFIG
+    # Chaque redémarrage, retour arrière compris, suit directement un test de la config
     assert calls.count("restart") == 2
+    assert all(calls[i - 1] == "tunnel" for i, c in enumerate(calls) if c == "restart")
+
+
+@pytest.mark.parametrize("valid_tests, restarts, detail", [
+    (0, 0, "Previous config restored"),   # la nouvelle config échoue au test
+    (1, 1, "still fails"),                # l'ancienne échoue au test du retour arrière
+])
+def test_no_restart_when_the_config_test_fails(valid_tests, restarts, detail):
+    _write(WILDCARD_CONFIG)
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd[1])
+        failed = cmd[1] == "restart" or calls.count("tunnel") > valid_tests
+        return MagicMock(returncode=int(failed), stdout="", stderr="boom")
+
+    with patch("ingress.subprocess.run", side_effect=run):
+        r = _post("new.yoops.org")
+    assert r.status_code == 500
+    assert detail in r.json()["detail"] and "was not restarted" in r.json()["detail"]
+    assert calls.count("restart") == restarts
+    assert _read() == WILDCARD_CONFIG
 
 
 # ---------------------------------------------------------------------------
