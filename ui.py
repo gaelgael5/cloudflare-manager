@@ -129,6 +129,7 @@ class TotpConfirm(BaseModel):
 class ApiKey(BaseModel):
     label: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     duration: Literal["3m", "6m", "1y", "infinite"]
+    rights: list[Literal["read", "add", "update", "delete"]] = Field(min_length=1)
 
 
 @router.get("")
@@ -251,7 +252,7 @@ def list_keys():
              dependencies=[Depends(require_page), Depends(require_session)])
 def create_key(body: ApiKey):
     try:
-        return generate_key(body.label, body.duration)
+        return generate_key(body.label, body.duration, body.rights)
     except HTTPException as e:
         if e.status_code == 409:
             e.detail = f"Le nom « {body.label} » est déjà utilisé"

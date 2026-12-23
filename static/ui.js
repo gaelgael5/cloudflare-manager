@@ -90,12 +90,16 @@ function renderRules(rules) {
   }));
 }
 
+const RIGHTS = { read: "Lire", add: "Ajouter", update: "Modifier", delete: "Supprimer" };
+
 function renderKeys(keys) {
   $("keys").replaceChildren(...keys.map((key) => {
     const row = document.createElement("tr");
     const expires = key.expires_at ? new Date(key.expires_at).toLocaleDateString("fr-FR") : "Jamais";
     const state = key.expired ? "Expirée" : key.active ? "Active" : "Désactivée";
-    for (const value of [key.label, expires, state]) row.insertCell().textContent = value;
+    const rights = key.rights.length === Object.keys(RIGHTS).length ? "Tous"
+      : key.rights.map((right) => RIGHTS[right]).join(", ");
+    for (const value of [key.label, rights, expires, state]) row.insertCell().textContent = value;
     addDeleteButton(row, key.label,
       `Supprimer la clé ${key.label} ?\n\nLes outils qui l'utilisent n'auront plus accès à l'API.`,
       $("keys-message"),
@@ -211,7 +215,9 @@ onSubmit($("rule-form"), async (form, message) => {
 
 onSubmit($("key-form"), async (form, message) => {
   showNewKey("");
-  const created = await api("keys", { label: form.label.value, duration: form.duration.value });
+  const rights = [...form.querySelectorAll("[name=rights]:checked")].map((box) => box.value);
+  if (!rights.length) throw new Error("Choisis au moins un droit.");
+  const created = await api("keys", { label: form.label.value, duration: form.duration.value, rights });
   form.reset();
   showNewKey(created.key);
   say(message, `Clé créée : ${created.label}`, true);

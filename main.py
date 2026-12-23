@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.staticfiles import StaticFiles
-from auth import verify_api_key
+from auth import require_right
 from ingress import (
     list_ingress,
     get_ingress,
@@ -30,13 +30,13 @@ app.mount("/ui/static", StaticFiles(directory=STATIC_DIR), name="ui-static")
 # ---------------------------------------------------------------------------
 
 @app.get("/ingress", tags=["ingress"])
-def route_list_ingress(_: str = Depends(verify_api_key)):
+def route_list_ingress(_: str = Depends(require_right("read"))):
     """Retourne le contenu complet du fichier config.yml."""
     return list_ingress()
 
 
 @app.get("/ingress/{hostname:path}", tags=["ingress"])
-def route_get_ingress(hostname: str, _: str = Depends(verify_api_key)):
+def route_get_ingress(hostname: str, _: str = Depends(require_right("read"))):
     """Retourne la règle ingress pour un hostname donné."""
     rule = get_ingress(hostname)
     if rule is None:
@@ -45,7 +45,7 @@ def route_get_ingress(hostname: str, _: str = Depends(verify_api_key)):
 
 
 @app.post("/ingress", status_code=201, tags=["ingress"])
-def route_add_ingress(payload: dict, force: bool = False, _: str = Depends(verify_api_key)):
+def route_add_ingress(payload: dict, force: bool = False, _: str = Depends(require_right("add"))):
     """
     Ajoute une règle ingress.
     Les propriétés absentes ou null ne sont pas écrites dans le fichier.
@@ -63,7 +63,7 @@ def route_add_ingress(payload: dict, force: bool = False, _: str = Depends(verif
 
 
 @app.put("/ingress/{hostname:path}", tags=["ingress"])
-def route_update_ingress(hostname: str, payload: dict, force: bool = False, _: str = Depends(verify_api_key)):
+def route_update_ingress(hostname: str, payload: dict, force: bool = False, _: str = Depends(require_right("update"))):
     """
     Remplace entièrement la règle ingress pour un hostname.
     Les propriétés absentes ou null sont supprimées du fichier.
@@ -81,7 +81,7 @@ def route_update_ingress(hostname: str, payload: dict, force: bool = False, _: s
 
 
 @app.delete("/ingress/{hostname:path}", tags=["ingress"])
-def route_delete_ingress(hostname: str, _: str = Depends(verify_api_key)):
+def route_delete_ingress(hostname: str, _: str = Depends(require_right("delete"))):
     """Supprime la règle ingress pour un hostname."""
     try:
         removed = delete_ingress(hostname)
