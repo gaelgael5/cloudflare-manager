@@ -5,12 +5,14 @@ import os
 import secrets
 import threading
 import time
+from typing import Literal
 
 from dotenv import dotenv_values, set_key
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from admin import describe_keys, generate_key
 from auth import came_through_tunnel
 from config import CONFIG_YML, ENV_FILE
 from ingress import (
@@ -113,6 +115,11 @@ class Rule(BaseModel):
     force: bool = False
 
 
+class ApiKey(BaseModel):
+    label: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")
+    duration: Literal["3m", "6m", "1y", "infinite"]
+
+
 @router.get("")
 def page():
     return FileResponse(os.path.join(STATIC_DIR, "ui.html"), headers={
@@ -209,3 +216,19 @@ def add_rule(body: Rule):
         raise HTTPException(status_code=422, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/api/keys", dependencies=[Depends(require_session)])
+def list_keys():
+    return describe_keys()
+
+
+@router.post("/api/keys", status_code=201,
+             dependencies=[Depends(require_page), Depends(require_session)])
+def create_key(body: ApiKey):
+    try:
+        return generate_key(body.label, body.duration)
+    except HTTPException as e:
+        if e.status_code == 409:
+            e.detail = f"Le nom « {body.label} » est déjà utilisé"
+        raise

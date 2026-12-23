@@ -32,6 +32,8 @@ function say(element, text, ok = false) {
 }
 
 function showAuth() {
+  showNewKey("");
+  say($("key-form").querySelector(".message"), "");
   $("app").hidden = $("logout").hidden = true;
   $("auth").hidden = false;
   $("auth-title").textContent = configured ? "Connexion" : "Première connexion";
@@ -57,8 +59,25 @@ function renderRules(rules) {
   }));
 }
 
+function renderKeys(keys) {
+  $("keys").replaceChildren(...keys.map((key) => {
+    const row = document.createElement("tr");
+    const expires = key.expires_at ? new Date(key.expires_at).toLocaleDateString("fr-FR") : "Jamais";
+    const state = key.expired ? "Expirée" : key.active ? "Active" : "Désactivée";
+    for (const value of [key.label, expires, state]) row.insertCell().textContent = value;
+    return row;
+  }));
+}
+
+function showNewKey(value) {
+  $("new-key").value = value;
+  $("new-key-row").hidden = !value;
+  if (value) $("new-key").select();
+}
+
 async function loadConfig() {
-  const { raw, rules } = await api("config");
+  const [{ raw, rules }, keys] = await Promise.all([api("config"), api("keys")]);
+  renderKeys(keys);
   renderRules(rules);
   $("raw-view").textContent = raw;
   $("auth").hidden = true;
@@ -116,6 +135,16 @@ onSubmit($("rule-form"), async (form, message) => {
   await loadConfig();
 });
 
+onSubmit($("key-form"), async (form, message) => {
+  showNewKey("");
+  const created = await api("keys", { label: form.label.value, duration: form.duration.value });
+  form.reset();
+  showNewKey(created.key);
+  say(message, `Clé créée : ${created.label}`, true);
+  renderKeys(await api("keys"));
+});
+
+$("new-key").addEventListener("focus", (event) => event.target.select());
 $("show-rules").addEventListener("click", () => showView(false));
 $("show-raw").addEventListener("click", () => showView(true));
 $("refresh").addEventListener("click", async () => {

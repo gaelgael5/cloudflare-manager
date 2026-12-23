@@ -1,11 +1,20 @@
+import calendar
 import json
 import os
-import secrets
+import threading
+import uuid
+from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Request
-from auth import came_through_tunnel
+from auth import came_through_tunnel, is_expired
 from config import KEYS_FILE
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+# Durées proposées, en mois (None : sans expiration)
+DURATIONS = {"3m": 3, "6m": 6, "1y": 12, "infinite": None}
+
+_lock = threading.Lock()
 
 
 def _require_localhost(request: Request):
@@ -31,30 +40,55 @@ def _save_keys(keys: list[dict]):
         json.dump(keys, f, indent=2)
 
 
+def _add_months(date: datetime, months: int) -> datetime:
+    years, month = divmod(date.month - 1 + months, 12)
+    year, month = date.year + years, month + 1
+    day = min(date.day, calendar.monthrange(year, month)[1])  # 30 nov. + 3 mois -> 28 fév.
+    return date.replace(year=year, month=month, day=day)
+
+
+def describe_keys() -> list[dict]:
+    """Ne retourne jamais la valeur des clés."""
+    return [{"label": k["label"], "active": k["active"],
+             "expires_at": k.get("expires_at"), "expired": is_expired(k)}
+            for k in _load_keys()]
+
+
+def generate_key(label: str, duration: str = "infinite") -> dict:
+    """Crée une clé (GUID). Seule occasion où sa valeur est retournée en clair."""
+    label = label.strip()
+    if not label:
+        raise HTTPException(status_code=400, detail="label is required")
+    if duration not in DURATIONS:
+        raise HTTPException(status_code=400,
+                            detail=f"duration must be one of: {', '.join(DURATIONS)}")
+    months = DURATIONS[duration]
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    entry = {
+        "key": str(uuid.uuid4()),
+        "label": label,
+        "active": True,
+        "expires_at": _add_months(now, months).isoformat() if months else None,
+    }
+    with _lock:
+        keys = _load_keys()
+        if any(k["label"] == label for k in keys):
+            raise HTTPException(status_code=409, detail=f"Label '{label}' already exists")
+        keys.append(entry)
+        _save_keys(keys)
+    return entry
+
+
 @router.get("/keys")
 def list_keys(request: Request):
     _require_localhost(request)
-    keys = _load_keys()
-    # Ne retourne jamais la valeur de la clé
-    return [{"label": k["label"], "active": k["active"]} for k in keys]
+    return describe_keys()
 
 
 @router.post("/keys")
 def create_key(request: Request, body: dict):
     _require_localhost(request)
-    label = body.get("label", "").strip()
-    if not label:
-        raise HTTPException(status_code=400, detail="label is required")
-
-    keys = _load_keys()
-    if any(k["label"] == label for k in keys):
-        raise HTTPException(status_code=409, detail=f"Label '{label}' already exists")
-
-    new_key = secrets.token_urlsafe(32)
-    keys.append({"key": new_key, "label": label, "active": True})
-    _save_keys(keys)
-    # Seule occasion où la clé est retournée en clair
-    return {"label": label, "key": new_key, "active": True}
+    return generate_key(str(body.get("label", "")), str(body.get("duration", "infinite")))
 
 
 @router.delete("/keys/{label}")
