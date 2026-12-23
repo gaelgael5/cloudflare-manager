@@ -79,6 +79,7 @@ BAK_DIR=${BAK_DIR}
 BAK_RETENTION_DAYS=30
 API_PORT=8000
 CLOUDFLARED_SVC=cloudflared
+CLOUDFLARED_BIN=cloudflared
 EOF
     chmod 640 "$ENV_FILE"
     info "Fichier .env créé : ${ENV_FILE}"

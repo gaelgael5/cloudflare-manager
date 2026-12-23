@@ -7,6 +7,7 @@ from ingress import (
     add_ingress,
     update_ingress,
     delete_ingress,
+    InvalidRuleError,
 )
 from admin import router as admin_router
 
@@ -39,31 +40,37 @@ def route_get_ingress(hostname: str, _: str = Depends(verify_api_key)):
 
 
 @app.post("/ingress", status_code=201, tags=["ingress"])
-def route_add_ingress(payload: dict, _: str = Depends(verify_api_key)):
+def route_add_ingress(payload: dict, force: bool = False, _: str = Depends(verify_api_key)):
     """
     Ajoute une règle ingress.
     Les propriétés absentes ou null ne sont pas écrites dans le fichier.
+    force=true : enregistre même si la cible ne répond pas.
     """
     try:
-        rule = add_ingress(payload)
+        rule = add_ingress(payload, force)
         return rule
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
+    except InvalidRuleError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.put("/ingress/{hostname:path}", tags=["ingress"])
-def route_update_ingress(hostname: str, payload: dict, _: str = Depends(verify_api_key)):
+def route_update_ingress(hostname: str, payload: dict, force: bool = False, _: str = Depends(verify_api_key)):
     """
     Remplace entièrement la règle ingress pour un hostname.
     Les propriétés absentes ou null sont supprimées du fichier.
+    force=true : enregistre même si la cible ne répond pas.
     """
     try:
-        rule = update_ingress(hostname, payload)
+        rule = update_ingress(hostname, payload, force)
         return rule
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except InvalidRuleError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -76,6 +83,8 @@ def route_delete_ingress(hostname: str, _: str = Depends(verify_api_key)):
         return {"deleted": hostname, "rule": removed}
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except InvalidRuleError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=500, detail=str(e))
 

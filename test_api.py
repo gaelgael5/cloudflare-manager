@@ -4,6 +4,8 @@ Utilise un config.yml temporaire et des mocks pour systemctl.
 """
 import json
 import os
+import shutil
+import socket
 import tempfile
 import pytest
 from unittest.mock import patch, MagicMock
@@ -50,11 +52,24 @@ def _reset_state():
 import importlib, config as cfg
 importlib.reload(cfg)
 
+import ingress
 from main import app
 
 client = TestClient(app)
 AUTH   = {"Authorization": f"Bearer {TEST_KEY}"}
 LOCAL  = {"x-forwarded-for": "127.0.0.1"}
+
+
+REAL_VALIDATE = ingress._validate_config
+REAL_CHECK_TARGET = ingress._check_target
+
+
+@pytest.fixture(autouse=True)
+def no_external_checks(monkeypatch):
+    """Ni binaire cloudflared ni réseau, sauf dans les tests qui les réactivent."""
+    monkeypatch.setattr(ingress, "_validate_config", lambda path: None)
+    monkeypatch.setattr(ingress, "_check_target", lambda service: None)
+    monkeypatch.setattr(ingress, "RESTART_CHECK_DELAY", 0)
 
 
 def mock_restart():
@@ -343,3 +358,135 @@ def test_admin_deactivate_and_activate_key():
     r3 = client.patch("/admin/keys/toggle-client/activate")
     assert r3.status_code == 200
     assert r3.json()["active"] is True
+
+
+# ---------------------------------------------------------------------------
+# Ordre des règles
+# ---------------------------------------------------------------------------
+
+WILDCARD_CONFIG = """tunnel: test-tunnel-id
+ingress:
+  - hostname: vpn.yoops.org
+    service: http://192.168.10.1:8090
+  - hostname: "*.yoops.org"
+    service: http://192.168.10.164:80
+  - service: http_status:404
+"""
+
+
+def _write(content):
+    _reset_state()
+    with open(CONFIG_YML, "w") as f:
+        f.write(content)
+
+
+def _read():
+    with open(CONFIG_YML) as f:
+        return f.read()
+
+
+def _hostnames():
+    rules = client.get("/ingress", headers=AUTH).json()["ingress"]
+    return [r.get("hostname") for r in rules]
+
+
+def _post(hostname, service="http://192.168.10.20:8080", query=""):
+    return client.post(f"/ingress{query}", headers=AUTH,
+                       json={"hostname": hostname, "service": service})
+
+
+@pytest.mark.parametrize("hostname, expected", [
+    ("new.yoops.org", ["vpn.yoops.org", "new.yoops.org", "*.yoops.org", None]),
+    ("*.dev.yoops.org", ["vpn.yoops.org", "*.dev.yoops.org", "*.yoops.org", None]),
+    ("app.other.org", ["vpn.yoops.org", "*.yoops.org", "app.other.org", None]),
+    ("*.org", ["vpn.yoops.org", "*.yoops.org", "*.org", None]),
+])
+def test_new_rule_is_never_masked(hostname, expected):
+    _write(WILDCARD_CONFIG)
+    with patch("ingress._restart_cloudflared"):
+        assert _post(hostname).status_code == 201
+    assert _hostnames() == expected
+
+
+# ---------------------------------------------------------------------------
+# Vérifications avant écriture
+# ---------------------------------------------------------------------------
+
+def _closed_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_unreachable_target_is_refused_unless_forced(monkeypatch):
+    _write(WILDCARD_CONFIG)
+    monkeypatch.setattr(ingress, "_check_target", REAL_CHECK_TARGET)
+    service = f"http://127.0.0.1:{_closed_port()}"
+    with patch("ingress._restart_cloudflared") as restart:
+        assert _post("new.yoops.org", service).status_code == 422
+        r = client.put("/ingress/*.yoops.org", headers=AUTH, json={"service": service})
+        assert r.status_code == 422
+        restart.assert_not_called()
+        assert _read() == WILDCARD_CONFIG
+        assert _post("new.yoops.org", service, "?force=true").status_code == 201
+
+
+def test_reachable_target_is_accepted(monkeypatch):
+    _write(WILDCARD_CONFIG)
+    monkeypatch.setattr(ingress, "_check_target", REAL_CHECK_TARGET)
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        service = f"http://127.0.0.1:{server.getsockname()[1]}"
+        with patch("ingress._restart_cloudflared"):
+            assert _post("new.yoops.org", service).status_code == 201
+
+
+def test_service_without_network_target_is_accepted():
+    REAL_CHECK_TARGET("http_status:404")
+    REAL_CHECK_TARGET("unix:/run/app.sock")
+
+
+@pytest.mark.skipif(not shutil.which("cloudflared"), reason="cloudflared absent")
+def test_config_is_validated_by_cloudflared(monkeypatch):
+    _write(WILDCARD_CONFIG)
+    monkeypatch.setattr(ingress, "_validate_config", REAL_VALIDATE)
+    with patch("ingress._restart_cloudflared"):
+        assert _post("bad.yoops.org", "192.168.10.20:8080").status_code == 422
+        assert client.post("/ingress", headers=AUTH,
+                           json={"hostname": "x.yoops.org"}).status_code == 422
+        assert _read() == WILDCARD_CONFIG
+        assert _post("good.yoops.org").status_code == 201
+
+
+def test_missing_cloudflared_binary_writes_nothing(monkeypatch):
+    _write(WILDCARD_CONFIG)
+    monkeypatch.setattr(ingress, "_validate_config", REAL_VALIDATE)
+    monkeypatch.setattr(ingress, "CLOUDFLARED_BIN", "/nonexistent/cloudflared")
+    r = _post("new.yoops.org")
+    assert r.status_code == 500
+    assert "CLOUDFLARED_BIN" in r.json()["detail"]
+    assert _read() == WILDCARD_CONFIG
+    assert not [f for f in os.listdir(TEMP_DIR) if f.endswith(".tmp")]
+
+
+# ---------------------------------------------------------------------------
+# Retour arrière
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("failing", ["restart", "is-active"])
+def test_failed_restart_restores_previous_config(failing):
+    _write(WILDCARD_CONFIG)
+    # Config ancienne : son backup ne doit pas être purgé avant le retour arrière
+    os.utime(CONFIG_YML, (0, 0))
+    calls = []
+
+    def systemctl(cmd, **kwargs):
+        calls.append(cmd[1])
+        failed = cmd[1] == failing and calls.count(failing) == 1
+        return MagicMock(returncode=int(failed), stdout="failed", stderr="boom")
+
+    with patch("ingress.subprocess.run", side_effect=systemctl):
+        r = _post("new.yoops.org")
+    assert r.status_code == 500
+    assert "Previous config restored" in r.json()["detail"]
+    assert _read() == WILDCARD_CONFIG
+    assert calls.count("restart") == 2

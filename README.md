@@ -28,6 +28,7 @@ BAK_DIR=/etc/cloudflare-manager/backups
 BAK_RETENTION_DAYS=30
 API_PORT=8000
 CLOUDFLARED_SVC=cloudflared
+CLOUDFLARED_BIN=cloudflared
 ```
 
 ---
@@ -148,6 +149,13 @@ curl -s -X PUT http://localhost:8000/ingress/wiki-projet1.yoops.org \
 curl -s -X DELETE http://localhost:8000/ingress/wiki-projet1.yoops.org \
   -H "Authorization: Bearer <key>"
 ```
+
+### Vérifications avant et après chaque modification
+
+1. **Ordre** : cloudflared applique la première règle qui correspond. Une nouvelle règle est donc placée avant le joker (ex. `*.yoops.org`) qui la masquerait.
+2. **Validation** : la config est validée par `cloudflared tunnel ingress validate`. En cas d'erreur : `422`, rien n'est écrit.
+3. **Cible** (ajout et mise à jour) : l'hôte et le port de `service` doivent accepter une connexion. Sinon : `422`, rien n'est écrit. Pour déclarer une règle avant de démarrer le service, ajouter `?force=true` à l'URL.
+4. **Retour arrière** : si cloudflared ne redémarre pas, l'ancienne config est restaurée et l'API répond `500`.
 
 ---
 
