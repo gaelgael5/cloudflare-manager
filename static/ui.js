@@ -32,6 +32,7 @@ function say(element, text, ok = false) {
 }
 
 function showAuth() {
+  clearTimeout(serviceTimer);
   showNewKey("");
   closeTotpSetup();
   say($("key-form").querySelector(".message"), "");
@@ -183,12 +184,20 @@ const SERVICE_STATES = {
   failed: ["Tunnel en panne", "bad"],
 };
 
+let serviceTimer;
+
+// Se relance toute seule tant que la page est affichée et connectée.
 async function loadService() {
+  clearTimeout(serviceTimer);
   const badge = $("service");
   let state;
   try { ({ state } = await api("service", null, "GET")); } catch { /* état inconnu */ }
-  [badge.textContent, badge.className] = SERVICE_STATES[state] || ["État du tunnel inconnu", "wait"];
+  const [text, style] = SERVICE_STATES[state] || ["État du tunnel inconnu", "wait"];
+  if (badge.textContent !== text) badge.textContent = text;
+  badge.className = style;
   badge.hidden = $("app").hidden;
+  clearTimeout(serviceTimer);
+  if (!badge.hidden && !document.hidden) serviceTimer = setTimeout(loadService, 10000);
 }
 
 let gitTimer;
@@ -344,6 +353,11 @@ for (const tab of tabs) {
 }
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 showTab(location.hash.slice(1));
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) clearTimeout(serviceTimer);
+  else if (!$("app").hidden) loadService();
+});
 
 $("filter").addEventListener("input", filterRules);
 $("show-rules").addEventListener("click", () => showView(false));
