@@ -77,6 +77,7 @@ function renderRules(rules) {
     for (const value of [i + 1, rule.hostname || "(tout le reste)", rule.service, rule.path || "—", options]) {
       row.insertCell().textContent = value;
     }
+    row.dataset.search = [...row.cells].slice(1).map((cell) => cell.textContent).join(" ").toLowerCase();
     if (rule.hostname) {
       const name = rule.hostname + (rule.path ? ` (${rule.path})` : "");
       addDeleteButton(row, name,
@@ -88,6 +89,34 @@ function renderRules(rules) {
     }
     return row;
   }));
+  filterRules();
+}
+
+function filterRules() {
+  const words = $("filter").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = [...$("rules").rows];
+  for (const row of rows) row.hidden = !words.every((word) => row.dataset.search.includes(word));
+  const shown = rows.filter((row) => !row.hidden).length;
+  $("filter-count").textContent = !words.length ? `${rows.length} règles`
+    : shown ? `${shown} sur ${rows.length}` : "Aucune règle trouvée";
+}
+
+const tabs = [...document.querySelectorAll("[role=tab]")];
+
+function showTab(name) {
+  const selected = $("tab-" + name) || tabs[0];
+  for (const tab of tabs) {
+    tab.setAttribute("aria-selected", tab === selected);
+    tab.tabIndex = tab === selected ? 0 : -1;
+    $(tab.getAttribute("aria-controls")).hidden = tab !== selected;
+  }
+}
+
+function openTab(tab) {
+  const name = tab.id.replace("tab-", "");
+  history.replaceState(null, "", "#" + name);  // garde l'onglet au rechargement
+  say($("app-message"), "");
+  showTab(name);
 }
 
 const RIGHTS = { read: "Lire", add: "Ajouter", update: "Modifier", delete: "Supprimer" };
@@ -121,6 +150,7 @@ function renderGit(git) {
   else if (git.error) say(status, git.error);
   else if (git.last) say(status, `Dernier changement envoyé le ${new Date(git.last.date).toLocaleString("fr-FR")} : ${git.last.message}`, true);
   else say(status, "Dépôt enregistré, rien n'a encore été envoyé.");
+  $("git-alert").hidden = !git.repo || git.pending || !git.error;
   $("git-setup").hidden = !git.repo;
   $("git-key").value = git.public_key || "";
   if (git.keys_url) $("git-keys-url").href = git.keys_url;
@@ -208,6 +238,7 @@ onSubmit($("rule-form"), async (form, message) => {
     force: form.force.checked,
   });
   form.reset();
+  $("filter").value = "";
   say($("check-result"), "");
   say(message, `Règle ajoutée : ${rule.hostname}`, true);
   await loadConfig();
@@ -281,6 +312,20 @@ for (const button of document.querySelectorAll("[data-copy]")) {
   });
 }
 
+for (const tab of tabs) {
+  tab.addEventListener("click", () => openTab(tab));
+  tab.addEventListener("keydown", (event) => {
+    const move = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!move) return;
+    const next = tabs[(tabs.indexOf(tab) + move + tabs.length) % tabs.length];
+    openTab(next);
+    next.focus();
+  });
+}
+window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
+showTab(location.hash.slice(1));
+
+$("filter").addEventListener("input", filterRules);
 $("show-rules").addEventListener("click", () => showView(false));
 $("show-raw").addEventListener("click", () => showView(true));
 $("refresh").addEventListener("click", async () => {

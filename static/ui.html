@@ -26,12 +26,18 @@
 </main>
 
 <main id="app" hidden>
+  <div id="tabs" role="tablist" aria-label="Rubriques">
+    <button role="tab" id="tab-regles" aria-controls="panel-regles">Règles</button>
+    <button role="tab" id="tab-acces" aria-controls="panel-acces">Accès</button>
+    <button role="tab" id="tab-git" aria-controls="panel-git">Copie sur Git<span id="git-alert" hidden> ⚠<span class="sr-only"> erreur</span></span></button>
+  </div>
   <p id="app-message" class="message" role="status" hidden></p>
 
+  <div id="panel-regles" role="tabpanel" aria-labelledby="tab-regles">
   <section>
     <div class="bar">
       <div role="group" aria-label="Affichage">
-        <button id="show-rules" class="tab" aria-pressed="true">Règles</button>
+        <button id="show-rules" class="tab" aria-pressed="true">Liste</button>
         <button id="show-raw" class="tab" aria-pressed="false">Fichier brut</button>
       </div>
       <div>
@@ -40,11 +46,17 @@
       </div>
     </div>
     <p id="check-result" class="message" role="status" hidden></p>
-    <div id="rules-view" class="scroll">
+    <div id="rules-view">
+      <div class="filter">
+        <input id="filter" type="search" aria-label="Filtrer les règles" placeholder="Filtrer : adresse, cible, chemin…" autocapitalize="none" autocomplete="off" spellcheck="false">
+        <span id="filter-count" class="muted" role="status"></span>
+      </div>
+      <div class="scroll">
       <table>
         <thead><tr><th>#</th><th>Adresse</th><th>Cible</th><th>Chemin</th><th>Options</th><th></th></tr></thead>
         <tbody id="rules"></tbody>
       </table>
+      </div>
       <p class="muted">Cloudflare applique la première règle qui correspond, de haut en bas.</p>
     </div>
     <pre id="raw-view" class="scroll" tabindex="0" hidden></pre>
@@ -65,6 +77,9 @@
     </form>
   </section>
 
+  </div>
+
+  <div id="panel-acces" role="tabpanel" aria-labelledby="tab-acces" hidden>
   <section>
     <h2>Clés d'API</h2>
     <p id="keys-message" class="message" role="status" hidden></p>
@@ -127,6 +142,9 @@
     </form>
   </section>
 
+  </div>
+
+  <div id="panel-git" role="tabpanel" aria-labelledby="tab-git" hidden>
   <section>
     <h2>Copie sur Git</h2>
     <p id="git-status" class="message" role="status"></p>
@@ -148,6 +166,7 @@
       <button class="quiet">Enregistrer le dépôt</button>
     </form>
   </section>
+  </div>
 </main>
 </body>
 </html>
