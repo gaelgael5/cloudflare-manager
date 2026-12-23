@@ -988,3 +988,19 @@ def test_older_key_keeps_every_right(web):
     with patch("ingress._restart_cloudflared"):
         assert client.delete("/ingress/vpn.yoops.org", headers=AUTH).status_code == 200
     assert client.get("/admin/keys").json()[0]["rights"] == ["read", "add", "update", "delete"]
+
+
+# ---------------------------------------------------------------------------
+# État du tunnel
+# ---------------------------------------------------------------------------
+
+def test_service_state(web):
+    assert web.get("/ui/api/service").status_code == 401
+    web.post("/ui/api/setup", json=ACCOUNT)
+    for output, state in (("active\n", "active"), ("failed\n", "failed"), ("", "unknown")):
+        with patch("ingress.subprocess.run", return_value=MagicMock(stdout=output)) as run:
+            assert web.get("/ui/api/service").json() == {"state": state}
+        assert run.call_args.args[0] == ["systemctl", "is-active", "cloudflared"]
+    for error in (FileNotFoundError(), subprocess.TimeoutExpired("systemctl", 5)):
+        with patch("ingress.subprocess.run", side_effect=error):
+            assert web.get("/ui/api/service").json() == {"state": "unknown"}
