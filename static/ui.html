@@ -70,7 +70,7 @@
     <p id="keys-message" class="message" role="status" hidden></p>
     <div class="scroll">
       <table>
-        <thead><tr><th>Nom</th><th>Expire le</th><th>État</th><th></th></tr></thead>
+        <thead><tr><th>Nom</th><th>Droits</th><th>Expire le</th><th>État</th><th></th></tr></thead>
         <tbody id="keys"></tbody>
       </table>
     </div>
@@ -86,6 +86,13 @@
           </select>
         </label>
       </div>
+      <fieldset>
+        <legend>Droits sur les règles</legend>
+        <label class="check"><input type="checkbox" name="rights" value="read" checked> Lire</label>
+        <label class="check"><input type="checkbox" name="rights" value="add"> Ajouter</label>
+        <label class="check"><input type="checkbox" name="rights" value="update"> Modifier</label>
+        <label class="check"><input type="checkbox" name="rights" value="delete"> Supprimer</label>
+      </fieldset>
       <p class="message" role="alert" hidden></p>
       <label id="new-key-row" hidden>Nouvelle clé : copie-la maintenant, elle ne sera plus affichée
         <input id="new-key" readonly>

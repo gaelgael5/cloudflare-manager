@@ -635,7 +635,7 @@ def test_add_months(start, months, expected):
 
 @pytest.mark.parametrize("duration", ["3m", "6m", "1y", "infinite"])
 def test_create_key_from_page(web, duration):
-    body = {"label": "agflow", "duration": duration}
+    body = {"label": "agflow", "duration": duration, "rights": ["read"]}
     assert web.post("/ui/api/keys", json=body).status_code == 401
     assert web.get("/ui/api/keys").status_code == 401
     web.post("/ui/api/setup", json=ACCOUNT)
@@ -652,8 +652,12 @@ def test_create_key_from_page(web, duration):
 
 def test_invalid_key_request_is_refused(web):
     web.post("/ui/api/setup", json=ACCOUNT)
-    assert web.post("/ui/api/keys", json={"label": "a", "duration": "2m"}).status_code == 422
-    assert web.post("/ui/api/keys", json={"label": "a/b", "duration": "3m"}).status_code == 422
+    assert web.post("/ui/api/keys", json={"label": "a", "duration": "2m", "rights": ["read"]}).status_code == 422
+    assert web.post("/ui/api/keys", json={"label": "a/b", "duration": "3m", "rights": ["read"]}).status_code == 422
+    for rights in ([], ["admin"], None):
+        assert web.post("/ui/api/keys", json={"label": "a", "duration": "3m", "rights": rights}).status_code == 422
+        if rights is not None:
+            assert client.post("/admin/keys", json={"label": "a", "rights": rights}).status_code == 400
 
 
 def test_expired_key_is_refused(web):
@@ -674,7 +678,7 @@ def test_expired_key_is_refused(web):
 def test_delete_key_from_page(web):
     assert web.delete("/ui/api/keys/agflow").status_code == 401
     web.post("/ui/api/setup", json=ACCOUNT)
-    key = web.post("/ui/api/keys", json={"label": "agflow", "duration": "3m"}).json()["key"]
+    key = web.post("/ui/api/keys", json={"label": "agflow", "duration": "3m", "rights": ["read"]}).json()["key"]
     assert web.delete("/ui/api/keys/agflow").status_code == 200
     assert client.get("/ingress", headers={"Authorization": f"Bearer {key}"}).status_code == 401
     assert client.get("/ingress", headers=AUTH).status_code == 200
@@ -927,3 +931,37 @@ def test_totp_setup_requires_a_session(web):
 def test_exchange_without_setup_is_refused(web, monkeypatch):
     monkeypatch.setattr(totp, "_failures", (0, 0.0))
     assert _exchange("123456").status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# Droits des clés
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("right", ["read", "add", "update", "delete"])
+def test_key_can_only_do_what_its_rights_allow(web, right):
+    web.post("/ui/api/setup", json=ACCOUNT)
+    r = web.post("/ui/api/keys", json={"label": "limited", "duration": "3m", "rights": [right]})
+    assert r.json()["rights"] == [right]
+    with open(KEYS_FILE) as f:
+        assert json.load(f)[-1]["rights"] == [right]
+    bearer = {"Authorization": f"Bearer {r.json()['key']}"}
+    rule = {"hostname": "vpn.yoops.org", "service": "http://b:1"}
+    with patch("ingress._restart_cloudflared"):
+        allowed = {
+            "read": client.get("/ingress", headers=bearer).status_code == 200,
+            "add": client.post("/ingress", headers=bearer,
+                               json={"hostname": "n.yoops.org", "service": "http://b:1"}).status_code == 201,
+            "update": client.put("/ingress/vpn.yoops.org", headers=bearer, json=rule).status_code == 200,
+            "delete": client.delete("/ingress/vpn.yoops.org", headers=bearer).status_code == 200,
+        }
+        refused = client.get("/ingress/vpn.yoops.org", headers=bearer)
+    assert allowed == {name: name == right for name in allowed}
+    if right != "read":
+        assert refused.status_code == 403 and "read" in refused.json()["detail"]
+
+
+def test_older_key_keeps_every_right(web):
+    """Les clés de keys.json créées avant les droits n'ont pas ce champ."""
+    with patch("ingress._restart_cloudflared"):
+        assert client.delete("/ingress/vpn.yoops.org", headers=AUTH).status_code == 200
+    assert client.get("/admin/keys").json()[0]["rights"] == ["read", "add", "update", "delete"]

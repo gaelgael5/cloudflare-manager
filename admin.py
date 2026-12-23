@@ -5,7 +5,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Request
-from auth import came_through_tunnel, is_expired
+from auth import RIGHTS, came_through_tunnel, is_expired, key_rights
 from config import KEYS_FILE
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -50,18 +50,28 @@ def _add_months(date: datetime, months: int) -> datetime:
 def describe_keys() -> list[dict]:
     """Ne retourne jamais la valeur des clés."""
     return [{"label": k["label"], "active": k["active"],
-             "expires_at": k.get("expires_at"), "expired": is_expired(k)}
+             "expires_at": k.get("expires_at"), "expired": is_expired(k),
+             "rights": key_rights(k)}
             for k in _load_keys()]
 
 
-def generate_key(label: str, duration: str = "infinite") -> dict:
-    """Crée une clé (GUID). Seule occasion où sa valeur est retournée en clair."""
+def generate_key(label: str, duration: str = "infinite",
+                 rights: list[str] | None = None) -> dict:
+    """
+    Crée une clé (GUID). Seule occasion où sa valeur est retournée en clair.
+    rights=None : tous les droits.
+    """
     label = label.strip()
     if not label:
         raise HTTPException(status_code=400, detail="label is required")
     if duration not in DURATIONS:
         raise HTTPException(status_code=400,
                             detail=f"duration must be one of: {', '.join(DURATIONS)}")
+    if rights is None:
+        rights = list(RIGHTS)
+    if not isinstance(rights, list) or not rights or any(r not in RIGHTS for r in rights):
+        raise HTTPException(status_code=400,
+                            detail=f"rights must be a non-empty list among: {', '.join(RIGHTS)}")
     months = DURATIONS[duration]
     now = datetime.now(timezone.utc).replace(microsecond=0)
     entry = {
@@ -69,6 +79,7 @@ def generate_key(label: str, duration: str = "infinite") -> dict:
         "label": label,
         "active": True,
         "expires_at": _add_months(now, months).isoformat() if months else None,
+        "rights": [r for r in RIGHTS if r in rights],
     }
     with _lock:
         keys = _load_keys()
@@ -97,7 +108,8 @@ def list_keys(request: Request):
 @router.post("/keys")
 def create_key(request: Request, body: dict):
     _require_localhost(request)
-    return generate_key(str(body.get("label", "")), str(body.get("duration", "infinite")))
+    return generate_key(str(body.get("label", "")), str(body.get("duration", "infinite")),
+                        body.get("rights"))
 
 
 @router.delete("/keys/{label}")
