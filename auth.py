@@ -3,6 +3,7 @@ import os
 from datetime import datetime, timezone
 from fastapi import HTTPException, Request, Security
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+import totp
 from config import KEYS_FILE
 
 # auto_error=False : sans clé, HTTPBearer répondrait 403 au lieu de 401
@@ -38,6 +39,8 @@ def verify_api_key(credentials: HTTPAuthorizationCredentials | None = Security(s
             headers={"WWW-Authenticate": "Bearer"},
         )
     token = credentials.credentials
+    if totp.is_valid_token(token):
+        return "totp"
     keys = _load_keys()
     for entry in keys:
         if entry.get("active", False) and entry.get("key") == token:

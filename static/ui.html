@@ -95,6 +95,28 @@
   </section>
 
   <section>
+    <h2>Code pour les agents (TOTP)</h2>
+    <p id="totp-status" class="message" role="status"></p>
+    <p class="muted">
+      Donne le code affiché par ton application à un agent : il pourra consulter et modifier
+      les règles pendant 10 minutes. Un code ne sert qu'une fois.
+    </p>
+    <button id="totp-start"></button>
+    <form id="totp-form" hidden>
+      <p>Scanne ce QR code avec Dashlane ou une autre application, puis saisis le code affiché.</p>
+      <img id="totp-qr" alt="QR code à scanner">
+      <label>Ou saisis cette clé à la main
+        <input id="totp-secret" readonly>
+      </label>
+      <label>Code à 6 chiffres
+        <input name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="7">
+      </label>
+      <p class="message" role="alert" hidden></p>
+      <button>Confirmer</button>
+    </form>
+  </section>
+
+  <section>
     <h2>Copie sur Git</h2>
     <p id="git-status" class="message" role="status"></p>
     <div id="git-setup" hidden>

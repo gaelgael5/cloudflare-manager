@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 import gitsync
+import totp
 from admin import describe_keys, generate_key, remove_key
 from auth import came_through_tunnel
 from config import CONFIG_YML, ENV_FILE
@@ -121,6 +122,10 @@ class GitRepo(BaseModel):
     repo: str = Field(min_length=1, max_length=300)
 
 
+class TotpConfirm(BaseModel):
+    code: str = Field(max_length=20)
+
+
 class ApiKey(BaseModel):
     label: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     duration: Literal["3m", "6m", "1y", "infinite"]
@@ -130,7 +135,7 @@ class ApiKey(BaseModel):
 def page():
     return FileResponse(os.path.join(STATIC_DIR, "ui.html"), headers={
         "Content-Security-Policy":
-            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         "Cache-Control": "no-cache",
     })
 
@@ -278,3 +283,23 @@ def git_configure(body: GitRepo):
 def git_push():
     send_to_git()
     return gitsync.status()
+
+
+@router.get("/api/totp", dependencies=[Depends(require_session)])
+def totp_status():
+    return {"configured": totp.is_configured()}
+
+
+@router.post("/api/totp/setup", dependencies=[Depends(require_page), Depends(require_session)])
+def totp_setup(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return totp.start_setup(_credentials()[0])
+
+
+@router.post("/api/totp/confirm", dependencies=[Depends(require_page), Depends(require_session)])
+def totp_confirm(body: TotpConfirm):
+    try:
+        totp.confirm_setup(body.code.replace(" ", ""))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return {"configured": True}

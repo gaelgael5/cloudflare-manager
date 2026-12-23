@@ -33,6 +33,7 @@ function say(element, text, ok = false) {
 
 function showAuth() {
   showNewKey("");
+  closeTotpSetup();
   say($("key-form").querySelector(".message"), "");
   $("app").hidden = $("logout").hidden = true;
   $("auth").hidden = false;
@@ -123,6 +124,21 @@ function renderGit(git) {
   if (git.repo && !$("git-form").repo.value) $("git-form").repo.value = git.repo;
 }
 
+function renderTotp({ configured }) {
+  say($("totp-status"), configured ? "TOTP actif." : "TOTP non initialisé : les agents ne peuvent pas se connecter avec un code.", configured);
+  $("totp-start").textContent = configured ? "Réinitialiser le TOTP" : "Initialiser le TOTP";
+  $("totp-start").dataset.configured = configured ? "yes" : "";
+  closeTotpSetup();
+}
+
+function closeTotpSetup() {
+  $("totp-form").hidden = true;
+  $("totp-start").hidden = false;
+  $("totp-form").reset();
+  $("totp-qr").removeAttribute("src");
+  $("totp-secret").value = "";
+}
+
 let gitTimer;
 async function watchGit() {
   clearTimeout(gitTimer);
@@ -135,6 +151,7 @@ async function loadConfig() {
   const [{ raw, rules }, keys] = await Promise.all([api("config"), api("keys")]);
   renderKeys(keys);
   await watchGit();
+  if ($("totp-form").hidden) renderTotp(await api("totp", null, "GET"));
   renderRules(rules);
   $("raw-view").textContent = raw;
   $("auth").hidden = true;
@@ -201,6 +218,23 @@ onSubmit($("key-form"), async (form, message) => {
   renderKeys(await api("keys"));
 });
 
+$("totp-start").addEventListener("click", async () => {
+  if ($("totp-start").dataset.configured
+      && !confirm("Réinitialiser le TOTP ?\n\nUne fois le nouveau code confirmé, l'ancienne entrée de ton application ne marchera plus.")) return;
+  try {
+    const { secret, qr } = await api("totp/setup", {});
+    $("totp-qr").src = qr;
+    $("totp-secret").value = secret;
+    $("totp-start").hidden = true;
+    $("totp-form").hidden = false;
+    $("totp-form").code.focus();
+  } catch (error) { say($("totp-status"), error.message); }
+});
+
+onSubmit($("totp-form"), async (form) => {
+  renderTotp(await api("totp/confirm", { code: form.code.value }));
+});
+
 onSubmit($("git-form"), async (form, message) => {
   renderGit(await api("git", { repo: form.repo.value }));
   say(message, "Dépôt enregistré.", true);
@@ -213,7 +247,7 @@ $("git-push").addEventListener("click", async () => {
   } catch (error) { say($("git-status"), error.message); }
 });
 
-for (const id of ["new-key", "git-key"]) {
+for (const id of ["new-key", "git-key", "totp-secret"]) {
   $(id).addEventListener("focus", (event) => event.target.select());
 }
 $("show-rules").addEventListener("click", () => showView(false));

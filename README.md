@@ -176,6 +176,30 @@ curl -s -X DELETE http://localhost:8000/ingress/wiki-projet1.yoops.org \
 
 ---
 
+## Accès d'un agent par code TOTP
+
+Pour un script, utilisez une clé d'API. Pour un agent, donnez plutôt un code à 6 chiffres : il ouvre un accès de 10 minutes, limité à `/ingress`.
+
+**Initialisation** : page `/ui`, section « Code pour les agents (TOTP) ». Scannez le QR code, puis confirmez avec le code affiché. « Réinitialiser » remplace l'ancien secret et coupe les accès en cours.
+
+**Utilisation par l'agent** : échanger le code contre un jeton, puis l'utiliser comme une clé d'API.
+
+```bash
+curl -s -X POST http://localhost:8000/auth/totp \
+  -H "Content-Type: application/json" \
+  -d '{"code": "123456"}'
+```
+
+```json
+{"token": "xxxxxxxx", "token_type": "Bearer", "expires_in": 600}
+```
+
+- Un code ne sert qu'une fois. Il est accepté pendant au moins une minute.
+- Après 5 codes faux, l'échange est bloqué 15 minutes. Les clés d'API continuent de marcher.
+- La machine doit être à l'heure.
+
+---
+
 ## Copie sur Git
 
 Après chaque modification réussie, `config.yml` est envoyé dans un dépôt Git **privé**. Si le tunnel ne redémarre pas, rien n'est envoyé.

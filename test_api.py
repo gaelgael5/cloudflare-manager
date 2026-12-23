@@ -2,11 +2,13 @@
 Tests de l'API cloudflare-manager.
 Utilise un config.yml temporaire et des mocks pour systemctl.
 """
+import base64
 import json
 import os
 import shutil
 import socket
 import subprocess
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 import tempfile
@@ -62,6 +64,7 @@ importlib.reload(cfg)
 
 import admin
 import gitsync
+import totp
 import ingress
 import ui
 from main import app
@@ -814,3 +817,113 @@ def test_public_repository_is_refused():
         urlopen.return_value.__enter__.return_value.read.return_value = b'{"private": false}'
         with pytest.raises(gitsync.GitSyncError, match="public"):
             gitsync._refuse_public("git@github.com:nom/depot.git")
+
+
+# ---------------------------------------------------------------------------
+# TOTP
+# ---------------------------------------------------------------------------
+
+def _now_step():
+    return int(time.time()) // totp.STEP
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Horloge figée au début d'un pas, que les tests avancent."""
+    now = [float(1_900_000_000 // totp.STEP * totp.STEP)]
+    monkeypatch.setattr(totp.time, "time", lambda: now[0])
+    return now
+
+
+@pytest.fixture
+def secret(web, clock, monkeypatch):
+    """TOTP initialisé depuis la page, prêt pour un premier code."""
+    monkeypatch.setattr(totp, "_last_step", -1)
+    monkeypatch.setattr(totp, "_failures", (0, 0.0))
+    totp._tokens.clear()
+    web.post("/ui/api/setup", json=ACCOUNT)
+    value = web.post("/ui/api/totp/setup").json()["secret"]
+    r = web.post("/ui/api/totp/confirm", json={"code": totp._code(value, _now_step())})
+    assert r.status_code == 200
+    clock[0] += totp.STEP
+    return value
+
+
+def _exchange(code):
+    return client.post("/auth/totp", json={"code": code})
+
+
+@pytest.mark.parametrize("moment, code", [
+    (59, "287082"), (1111111109, "081804"), (1234567890, "005924"), (20000000000, "353130"),
+])
+def test_totp_matches_rfc_6238(moment, code):
+    secret = base64.b32encode(b"12345678901234567890").decode()
+    assert totp._code(secret, moment // 30) == code
+
+
+def test_agent_adds_a_rule_with_a_code(secret, clock):
+    code = totp._code(secret, _now_step())
+    r = _exchange(f"{code[:3]} {code[3:]}")
+    assert r.status_code == 200 and r.json()["expires_in"] == 600
+    bearer = {"Authorization": f"Bearer {r.json()['token']}"}
+    with patch("ingress._restart_cloudflared"):
+        r = client.post("/ingress", headers=bearer,
+                        json={"hostname": "agent.yoops.org", "service": "http://c:1"})
+    assert r.status_code == 201
+    clock[0] += 599
+    assert client.get("/ingress", headers=bearer).status_code == 200
+    clock[0] += 1
+    assert client.get("/ingress", headers=bearer).status_code == 401
+
+
+def test_token_does_not_open_the_page(secret):
+    token = _exchange(totp._code(secret, _now_step())).json()["token"]
+    bearer = {"Authorization": f"Bearer {token}"}
+    assert client.get("/ui/api/keys", headers=bearer).status_code == 401
+    assert client.get("/ui/api/totp", headers=bearer).status_code == 401
+
+
+def test_code_is_single_use_and_expires(secret, clock):
+    code = totp._code(secret, _now_step())
+    clock[0] += 2 * totp.STEP
+    assert _exchange(code).status_code == 200
+    assert _exchange(code).status_code == 401
+    code = totp._code(secret, _now_step())
+    clock[0] += 3 * totp.STEP
+    assert _exchange(code).status_code == 401
+
+
+def test_exchange_is_blocked_after_too_many_failures(secret, clock):
+    for code in ("abc", "é", "", "000", "0" * 50):
+        assert _exchange(code).status_code == 401
+    r = _exchange(totp._code(secret, _now_step()))
+    assert r.status_code == 429 and int(r.headers["retry-after"]) > 0
+    clock[0] += totp.LOCKOUT + 1
+    assert _exchange(totp._code(secret, _now_step())).status_code == 200
+
+
+def test_reset_replaces_the_secret_only_once_confirmed(web, secret, clock):
+    token = _exchange(totp._code(secret, _now_step())).json()["token"]
+    bearer = {"Authorization": f"Bearer {token}"}
+    new = web.post("/ui/api/totp/setup").json()["secret"]
+    assert web.post("/ui/api/totp/confirm", json={"code": "000"}).status_code == 422
+    clock[0] += totp.STEP
+    assert _exchange(totp._code(secret, _now_step())).status_code == 200
+    assert client.get("/ingress", headers=bearer).status_code == 200
+    assert web.post("/ui/api/totp/confirm",
+                    json={"code": totp._code(new, _now_step())}).status_code == 200
+    assert client.get("/ingress", headers=bearer).status_code == 401
+    clock[0] += totp.STEP
+    assert _exchange(totp._code(secret, _now_step())).status_code == 401
+    assert _exchange(totp._code(new, _now_step())).status_code == 200
+
+
+def test_totp_setup_requires_a_session(web):
+    assert web.get("/ui/api/totp").status_code == 401
+    assert web.post("/ui/api/totp/setup").status_code == 401
+    assert web.post("/ui/api/totp/confirm", json={"code": "1"}).status_code == 401
+
+
+def test_exchange_without_setup_is_refused(web, monkeypatch):
+    monkeypatch.setattr(totp, "_failures", (0, 0.0))
+    assert _exchange("123456").status_code == 401

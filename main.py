@@ -10,6 +10,7 @@ from ingress import (
     InvalidRuleError,
 )
 from admin import router as admin_router
+from totp import router as totp_router
 from ui import STATIC_DIR, router as ui_router
 
 app = FastAPI(
@@ -19,6 +20,7 @@ app = FastAPI(
 )
 
 app.include_router(admin_router)
+app.include_router(totp_router)
 app.include_router(ui_router)
 app.mount("/ui/static", StaticFiles(directory=STATIC_DIR), name="ui-static")
 
