@@ -12,12 +12,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+import gitsync
 from admin import describe_keys, generate_key, remove_key
 from auth import came_through_tunnel
 from config import CONFIG_YML, ENV_FILE
 from ingress import (
     InvalidRuleError, UnreachableTargetError, add_ingress, check_config,
-    delete_ingress, list_ingress,
+    delete_ingress, list_ingress, send_to_git,
 )
 
 router = APIRouter(prefix="/ui", tags=["ui"], include_in_schema=False)
@@ -114,6 +115,10 @@ class Rule(BaseModel):
     path: str | None = None
     no_tls_verify: bool = False
     force: bool = False
+
+
+class GitRepo(BaseModel):
+    repo: str = Field(min_length=1, max_length=300)
 
 
 class ApiKey(BaseModel):
@@ -253,3 +258,23 @@ def create_key(body: ApiKey):
 def delete_key(label: str):
     remove_key(label)
     return {"deleted": label}
+
+
+@router.get("/api/git", dependencies=[Depends(require_session)])
+def git_status():
+    return gitsync.status()
+
+
+@router.post("/api/git", dependencies=[Depends(require_page), Depends(require_session)])
+def git_configure(body: GitRepo):
+    try:
+        gitsync.configure(body.repo)
+    except gitsync.GitSyncError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return gitsync.status()
+
+
+@router.post("/api/git/push", dependencies=[Depends(require_page), Depends(require_session)])
+def git_push():
+    send_to_git()
+    return gitsync.status()

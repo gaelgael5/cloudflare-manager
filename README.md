@@ -176,6 +176,24 @@ curl -s -X DELETE http://localhost:8000/ingress/wiki-projet1.yoops.org \
 
 ---
 
+## Copie sur Git
+
+Après chaque modification réussie, `config.yml` est envoyé dans un dépôt Git **privé**. Si le tunnel ne redémarre pas, rien n'est envoyé.
+
+Mise en place, dans la page `/ui`, section « Copie sur Git » :
+
+1. Saisir l'adresse du dépôt. Un dépôt GitHub public est refusé.
+2. Copier la clé affichée dans les *Deploy keys* du dépôt, en cochant « Allow write access ».
+3. Cliquer sur « Envoyer sur Git ».
+
+Si le dépôt est injoignable, la modification reste en place et partira avec l'envoi suivant. Le bouton « Envoyer sur Git » sert aussi après une modification faite à la main.
+
+Le fichier secret du tunnel (`credentials-file`) n'est jamais envoyé : gardez-en une copie en lieu sûr.
+
+Pour arrêter l'envoi, supprimer la ligne `GIT_REPO` de `.env`.
+
+---
+
 ## Backups
 
 Avant chaque modification, le fichier `config.yml` est sauvegardé dans :

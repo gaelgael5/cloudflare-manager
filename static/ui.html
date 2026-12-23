@@ -93,6 +93,26 @@
       <button>Créer la clé</button>
     </form>
   </section>
+
+  <section>
+    <h2>Copie sur Git</h2>
+    <p id="git-status" class="message" role="status"></p>
+    <div id="git-setup" hidden>
+      <label>Clé de déploiement à ajouter au dépôt
+        <input id="git-key" readonly>
+      </label>
+      <p class="muted">
+        Colle-la dans <a id="git-keys-url" target="_blank" rel="noopener">les réglages du dépôt</a>
+        en cochant « Allow write access », puis clique sur « Envoyer sur Git ».
+      </p>
+      <button id="git-push">Envoyer sur Git</button>
+    </div>
+    <form id="git-form">
+      <label>Dépôt privé <input name="repo" required placeholder="https://github.com/nom/cloudflare-config" autocapitalize="none" spellcheck="false"></label>
+      <p class="message" role="alert" hidden></p>
+      <button class="quiet">Enregistrer le dépôt</button>
+    </form>
+  </section>
 </main>
 </body>
 </html>

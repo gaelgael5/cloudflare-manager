@@ -8,6 +8,7 @@ import time
 import yaml
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
+import gitsync
 from config import (
     CONFIG_YML, BAK_DIR, BAK_RETENTION_DAYS, CLOUDFLARED_SVC, CLOUDFLARED_BIN,
 )
@@ -138,10 +139,16 @@ def _restart_cloudflared():
         )
 
 
-def _apply_config(data: dict, target: str | None = None):
+def _read_raw() -> str:
+    with open(CONFIG_YML, "r") as f:
+        return f.read()
+
+
+def _apply_config(data: dict, message: str, target: str | None = None):
     """
     Valide, sauvegarde, écrit puis redémarre cloudflared.
     Si le redémarrage échoue, l'ancienne config est restaurée.
+    S'il réussit, la nouvelle est envoyée sur Git avec `message`.
     """
     config_path = os.path.realpath(CONFIG_YML)
     fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(config_path), suffix=".tmp")
@@ -172,6 +179,7 @@ def _apply_config(data: dict, target: str | None = None):
                 f"{error}. Previous config restored, but cloudflared still fails: {again}"
             )
         raise RuntimeError(f"{error}. Previous config restored.")
+    gitsync.schedule(message, _read_raw())
 
 
 # ---------------------------------------------------------------------------
@@ -250,6 +258,12 @@ def list_ingress() -> dict:
     return _read_config()
 
 
+def send_to_git():
+    """Envoie la config en place, y compris si elle a été modifiée à la main."""
+    with _lock:  # jamais pendant une modification pas encore validée
+        gitsync.schedule("Envoi manuel", _read_raw())
+
+
 def check_config() -> tuple[bool, str]:
     """Valide le config.yml en place, sans rien modifier."""
     return _run_validation(CONFIG_YML)
@@ -281,7 +295,8 @@ def add_ingress(payload: dict, force: bool = False) -> dict:
         _ensure_catchall(rules)
 
         data["ingress"] = rules
-        _apply_config(data, None if force else str(new_rule.get("service", "")))
+        _apply_config(data, f"Ajout de {hostname}",
+                      None if force else str(new_rule.get("service", "")))
         return new_rule
 
 
@@ -298,7 +313,8 @@ def update_ingress(hostname: str, payload: dict, force: bool = False) -> dict:
         rules[idx] = new_rule
 
         data["ingress"] = rules
-        _apply_config(data, None if force else str(new_rule.get("service", "")))
+        _apply_config(data, f"Modification de {hostname}",
+                      None if force else str(new_rule.get("service", "")))
         return new_rule
 
 
@@ -314,5 +330,5 @@ def delete_ingress(hostname: str, path: str | None = None) -> dict:
         _ensure_catchall(rules)
 
         data["ingress"] = rules
-        _apply_config(data)
+        _apply_config(data, f"Suppression de {hostname}")
         return removed
