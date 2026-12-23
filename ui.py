@@ -12,11 +12,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from admin import describe_keys, generate_key
+from admin import describe_keys, generate_key, remove_key
 from auth import came_through_tunnel
 from config import CONFIG_YML, ENV_FILE
 from ingress import (
-    InvalidRuleError, UnreachableTargetError, add_ingress, check_config, list_ingress,
+    InvalidRuleError, UnreachableTargetError, add_ingress, check_config,
+    delete_ingress, list_ingress,
 )
 
 router = APIRouter(prefix="/ui", tags=["ui"], include_in_schema=False)
@@ -218,6 +219,19 @@ def add_rule(body: Rule):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.delete("/api/rules/{hostname}",
+               dependencies=[Depends(require_page), Depends(require_session)])
+def delete_rule(hostname: str, path: str = ""):
+    try:
+        return delete_ingress(hostname, path)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Cette règle n'existe plus, actualise la page")
+    except InvalidRuleError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/api/keys", dependencies=[Depends(require_session)])
 def list_keys():
     return describe_keys()
@@ -232,3 +246,10 @@ def create_key(body: ApiKey):
         if e.status_code == 409:
             e.detail = f"Le nom « {body.label} » est déjà utilisé"
         raise
+
+
+@router.delete("/api/keys/{label:path}",
+               dependencies=[Depends(require_page), Depends(require_session)])
+def delete_key(label: str):
+    remove_key(label)
+    return {"deleted": label}

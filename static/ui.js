@@ -1,10 +1,10 @@
 const $ = (id) => document.getElementById(id);
 let configured = false;
 
-async function api(path, body) {
+async function api(path, body, method = "POST") {
   const options = { headers: { "X-Requested-With": "cloudflare-manager" } };
+  if (body || method !== "POST") options.method = method;
   if (body) {
-    options.method = "POST";
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
@@ -47,6 +47,27 @@ function showAuth() {
   form.password.autocomplete = configured ? "current-password" : "new-password";
 }
 
+function addDeleteButton(row, name, question, message, remove) {
+  const button = document.createElement("button");
+  button.className = "danger";
+  button.textContent = "Supprimer";
+  button.setAttribute("aria-label", `Supprimer ${name}`);
+  button.addEventListener("click", async () => {
+    if (!confirm(question)) return;
+    button.disabled = true;
+    say(message, "");
+    try {
+      await remove();
+      say(message, `Supprimé : ${name}`, true);
+      await loadConfig();
+    } catch (error) {
+      say(message, error.message);
+      button.disabled = false;
+    }
+  });
+  row.insertCell().append(button);
+}
+
 function renderRules(rules) {
   $("rules").replaceChildren(...rules.map((rule, i) => {
     const row = document.createElement("tr");
@@ -54,6 +75,15 @@ function renderRules(rules) {
       ? Object.entries(rule.originRequest).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join(", ") : "—";
     for (const value of [i + 1, rule.hostname || "(tout le reste)", rule.service, rule.path || "—", options]) {
       row.insertCell().textContent = value;
+    }
+    if (rule.hostname) {
+      const name = rule.hostname + (rule.path ? ` (${rule.path})` : "");
+      addDeleteButton(row, name,
+        `Supprimer la règle ${name} ?\n\nCette adresse ne mènera plus à ${rule.service}, et le tunnel va redémarrer.`,
+        $("app-message"),
+        () => api(`rules/${encodeURIComponent(rule.hostname)}?path=${encodeURIComponent(rule.path || "")}`, null, "DELETE"));
+    } else {
+      row.insertCell();
     }
     return row;
   }));
@@ -65,6 +95,10 @@ function renderKeys(keys) {
     const expires = key.expires_at ? new Date(key.expires_at).toLocaleDateString("fr-FR") : "Jamais";
     const state = key.expired ? "Expirée" : key.active ? "Active" : "Désactivée";
     for (const value of [key.label, expires, state]) row.insertCell().textContent = value;
+    addDeleteButton(row, key.label,
+      `Supprimer la clé ${key.label} ?\n\nLes outils qui l'utilisent n'auront plus accès à l'API.`,
+      $("keys-message"),
+      () => api(`keys/${encodeURIComponent(key.label)}`, null, "DELETE"));
     return row;
   }));
 }

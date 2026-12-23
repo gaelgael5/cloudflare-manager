@@ -79,6 +79,15 @@ def generate_key(label: str, duration: str = "infinite") -> dict:
     return entry
 
 
+def remove_key(label: str):
+    with _lock:
+        keys = _load_keys()
+        updated = [k for k in keys if k["label"] != label]
+        if len(updated) == len(keys):
+            raise HTTPException(status_code=404, detail=f"Label '{label}' not found")
+        _save_keys(updated)
+
+
 @router.get("/keys")
 def list_keys(request: Request):
     _require_localhost(request)
@@ -94,11 +103,7 @@ def create_key(request: Request, body: dict):
 @router.delete("/keys/{label}")
 def delete_key(label: str, request: Request):
     _require_localhost(request)
-    keys = _load_keys()
-    updated = [k for k in keys if k["label"] != label]
-    if len(updated) == len(keys):
-        raise HTTPException(status_code=404, detail=f"Label '{label}' not found")
-    _save_keys(updated)
+    remove_key(label)
     return {"deleted": label}
 
 

@@ -658,3 +658,39 @@ def test_expired_key_is_refused(web):
         r = client.get("/ingress", headers={"Authorization": "Bearer k"})
         assert r.status_code == (401 if label == "old" else 200)
         assert client.get("/admin/keys").json()[0]["expired"] is (label == "old")
+
+
+# ---------------------------------------------------------------------------
+# Suppression depuis la page
+# ---------------------------------------------------------------------------
+
+def test_delete_key_from_page(web):
+    assert web.delete("/ui/api/keys/agflow").status_code == 401
+    web.post("/ui/api/setup", json=ACCOUNT)
+    key = web.post("/ui/api/keys", json={"label": "agflow", "duration": "3m"}).json()["key"]
+    assert web.delete("/ui/api/keys/agflow").status_code == 200
+    assert client.get("/ingress", headers={"Authorization": f"Bearer {key}"}).status_code == 401
+    assert client.get("/ingress", headers=AUTH).status_code == 200
+    assert web.delete("/ui/api/keys/agflow").status_code == 404
+
+
+def test_delete_rule_from_page(web):
+    assert web.delete("/ui/api/rules/vpn.yoops.org").status_code == 401
+    web.post("/ui/api/setup", json=ACCOUNT)
+    with patch("ingress._restart_cloudflared"):
+        assert web.delete("/ui/api/rules/%2A.yoops.org").status_code == 200
+        assert web.delete("/ui/api/rules/%2A.yoops.org").status_code == 404
+    assert _hostnames() == ["vpn.yoops.org", None]
+
+
+def test_delete_targets_the_right_path(web):
+    """Deux règles pour la même adresse : seule celle demandée disparaît."""
+    api_rule = '  - hostname: vpn.yoops.org\n    path: ^/api\n    service: http://192.168.10.2:80\n'
+    with open(CONFIG_YML, "w") as f:
+        f.write(WILDCARD_CONFIG.replace("ingress:\n", "ingress:\n" + api_rule))
+    web.post("/ui/api/setup", json=ACCOUNT)
+    with patch("ingress._restart_cloudflared"):
+        r = web.delete("/ui/api/rules/vpn.yoops.org", params={"path": ""})
+        assert r.json()["service"] == "http://192.168.10.1:8090"
+        r = web.delete("/ui/api/rules/vpn.yoops.org", params={"path": "^/api"})
+        assert r.json()["service"] == "http://192.168.10.2:80"
