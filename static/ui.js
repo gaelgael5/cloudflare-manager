@@ -109,9 +109,32 @@ function showNewKey(value) {
   if (value) $("new-key").select();
 }
 
+function renderGit(git) {
+  const status = $("git-status");
+  if (!git.repo) say(status, "Aucun dépôt : la config n'est copiée nulle part.");
+  else if (git.pending) say(status, "Envoi en cours…", true);
+  else if (git.error) say(status, git.error);
+  else if (git.last) say(status, `Dernier changement envoyé le ${new Date(git.last.date).toLocaleString("fr-FR")} : ${git.last.message}`, true);
+  else say(status, "Dépôt enregistré, rien n'a encore été envoyé.");
+  $("git-setup").hidden = !git.repo;
+  $("git-key").value = git.public_key || "";
+  if (git.keys_url) $("git-keys-url").href = git.keys_url;
+  else $("git-keys-url").removeAttribute("href");
+  if (git.repo && !$("git-form").repo.value) $("git-form").repo.value = git.repo;
+}
+
+let gitTimer;
+async function watchGit() {
+  clearTimeout(gitTimer);
+  const git = await api("git", null, "GET");
+  renderGit(git);
+  if (git.pending) gitTimer = setTimeout(() => watchGit().catch(() => {}), 1500);
+}
+
 async function loadConfig() {
   const [{ raw, rules }, keys] = await Promise.all([api("config"), api("keys")]);
   renderKeys(keys);
+  await watchGit();
   renderRules(rules);
   $("raw-view").textContent = raw;
   $("auth").hidden = true;
@@ -178,7 +201,21 @@ onSubmit($("key-form"), async (form, message) => {
   renderKeys(await api("keys"));
 });
 
-$("new-key").addEventListener("focus", (event) => event.target.select());
+onSubmit($("git-form"), async (form, message) => {
+  renderGit(await api("git", { repo: form.repo.value }));
+  say(message, "Dépôt enregistré.", true);
+});
+
+$("git-push").addEventListener("click", async () => {
+  try {
+    await api("git/push", {});
+    await watchGit();
+  } catch (error) { say($("git-status"), error.message); }
+});
+
+for (const id of ["new-key", "git-key"]) {
+  $(id).addEventListener("focus", (event) => event.target.select());
+}
 $("show-rules").addEventListener("click", () => showView(false));
 $("show-raw").addEventListener("click", () => showView(true));
 $("refresh").addEventListener("click", async () => {

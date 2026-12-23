@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import socket
+import subprocess
 import uuid
 from datetime import datetime, timedelta, timezone
 import tempfile
@@ -24,6 +25,8 @@ BAK_DIR     = os.path.join(TEMP_DIR, "backups")
 ENV_FILE    = os.path.join(TEMP_DIR, ".env")
 
 os.environ["ENV_FILE"]    = ENV_FILE
+os.environ["GIT_KEY_FILE"] = os.path.join(TEMP_DIR, "git_key")
+os.environ["GIT_SYNC_DIR"] = os.path.join(TEMP_DIR, "git")
 os.environ["CONFIG_YML"]  = CONFIG_YML
 os.environ["KEYS_FILE"]   = KEYS_FILE
 os.environ["BAK_DIR"]     = BAK_DIR
@@ -58,6 +61,7 @@ import importlib, config as cfg
 importlib.reload(cfg)
 
 import admin
+import gitsync
 import ingress
 import ui
 from main import app
@@ -694,3 +698,119 @@ def test_delete_targets_the_right_path(web):
         assert r.json()["service"] == "http://192.168.10.1:8090"
         r = web.delete("/ui/api/rules/vpn.yoops.org", params={"path": "^/api"})
         assert r.json()["service"] == "http://192.168.10.2:80"
+
+
+# ---------------------------------------------------------------------------
+# Copie sur Git
+# ---------------------------------------------------------------------------
+
+def _git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+
+def _flush():
+    gitsync._worker.submit(lambda: None).result()
+
+
+@pytest.fixture
+def remote(web, tmp_path):
+    """Dépôt distant local, vide et déjà configuré."""
+    shutil.rmtree(gitsync.GIT_SYNC_DIR, ignore_errors=True)
+    gitsync._error = None
+    path = str(tmp_path / "remote.git")
+    _git("init", "-q", "--bare", "-b", "main", path)
+    web.post("/ui/api/setup", json=ACCOUNT)
+    with open(ENV_FILE, "a") as f:
+        f.write(f"GIT_REPO='{path}'\n")
+    yield path
+    _flush()
+
+
+def _log(remote):
+    return _git("-C", remote, "log", "--format=%s", "main").splitlines()
+
+
+def test_each_successful_change_is_pushed(web, remote):
+    with patch("ingress._restart_cloudflared"):
+        _post("a.yoops.org")
+        client.put("/ingress/a.yoops.org", headers=AUTH, json={"service": "http://c:1"})
+        web.delete("/ui/api/rules/a.yoops.org")
+    _flush()
+    assert _log(remote) == ["Suppression de a.yoops.org", "Modification de a.yoops.org",
+                            "Ajout de a.yoops.org"]
+    assert _git("-C", remote, "show", "main:config.yml") == _read()
+    assert _git("-C", remote, "ls-tree", "--name-only", "main").split() == ["config.yml"]
+    state = web.get("/ui/api/git").json()
+    assert state["last"]["message"] == "Suppression de a.yoops.org"
+    assert state["error"] is None and state["pending"] is False
+
+
+def test_failed_restart_pushes_nothing(web, remote):
+    with patch("ingress._restart_cloudflared", side_effect=[RuntimeError("boom"), None]):
+        assert _post("a.yoops.org").status_code == 500
+    _flush()
+    assert not os.path.exists(gitsync.GIT_SYNC_DIR)
+
+
+def test_unreachable_remote_keeps_the_change_and_catches_up(web, remote):
+    os.rename(remote, remote + ".off")
+    with patch("ingress._restart_cloudflared"):
+        assert _post("a.yoops.org").status_code == 201
+        _flush()
+        assert web.get("/ui/api/git").json()["error"]
+        os.rename(remote + ".off", remote)
+        assert _post("b.yoops.org").status_code == 201
+    _flush()
+    assert web.get("/ui/api/git").json()["error"] is None
+    assert _log(remote) == ["Ajout de b.yoops.org", "Ajout de a.yoops.org"]
+
+
+def test_push_keeps_what_is_already_in_the_repository(web, remote, tmp_path):
+    def edit_elsewhere(name):
+        clone = str(tmp_path / name)
+        _git("clone", "-q", remote, clone)
+        with open(os.path.join(clone, name), "w") as f:
+            f.write("x")
+        _git("-C", clone, "add", ".")
+        _git("-C", clone, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", name)
+        _git("-C", clone, "push", "-q", "origin", "HEAD:main")
+
+    edit_elsewhere("README.md")
+    web.post("/ui/api/git/push")
+    _flush()
+    edit_elsewhere("NOTES.md")
+    with patch("ingress._restart_cloudflared"):
+        _post("a.yoops.org")
+    _flush()
+    assert _log(remote) == ["Ajout de a.yoops.org", "NOTES.md", "Envoi manuel", "README.md"]
+
+
+def test_nothing_happens_without_repository(web):
+    with patch("gitsync._push") as push, patch("ingress._restart_cloudflared"):
+        assert _post("a.yoops.org").status_code == 201
+        _flush()
+        push.assert_not_called()
+
+
+@pytest.mark.skipif(not shutil.which("ssh-keygen"), reason="ssh-keygen absent")
+def test_configure_from_page(web):
+    body = {"repo": "https://github.com/nom/cloudflare-config"}
+    assert web.post("/ui/api/git", json=body).status_code == 401
+    web.post("/ui/api/setup", json=ACCOUNT)
+    with patch("gitsync._refuse_public"):
+        first = web.post("/ui/api/git", json=body).json()
+        second = web.post("/ui/api/git", json=body).json()
+    assert first["repo"] == "git@github.com:nom/cloudflare-config.git"
+    assert first["keys_url"] == "https://github.com/nom/cloudflare-config/settings/keys/new"
+    assert first["public_key"].startswith("ssh-ed25519 ")
+    assert second["public_key"] == first["public_key"]
+    assert os.stat(gitsync.GIT_KEY_FILE).st_mode & 0o077 == 0
+    for bad in ("--upload-pack=x", "git@-oProxyCommand=x:a/b", "/tmp/x", "ext::sh -c x"):
+        assert web.post("/ui/api/git", json={"repo": bad}).status_code == 422
+
+
+def test_public_repository_is_refused():
+    with patch("gitsync.urllib.request.urlopen") as urlopen:
+        urlopen.return_value.__enter__.return_value.read.return_value = b'{"private": false}'
+        with pytest.raises(gitsync.GitSyncError, match="public"):
+            gitsync._refuse_public("git@github.com:nom/depot.git")

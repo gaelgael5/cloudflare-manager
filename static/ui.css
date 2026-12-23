@@ -36,6 +36,7 @@ button.quiet, .tab { background: transparent; color: var(--text); border-color: 
 button.danger { background: transparent; color: var(--bad); border-color: var(--line); padding: 3px 10px; font: .85rem system-ui, sans-serif; }
 td:last-child { text-align: right; }
 .tab[aria-pressed=true] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .message { color: var(--bad); overflow-wrap: anywhere; white-space: pre-line; }
 .message.ok { color: var(--good); }

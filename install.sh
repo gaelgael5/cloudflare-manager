@@ -32,7 +32,7 @@ error() { echo -e "${RED}[ERROR]${NC} $*"; exit 1; }
 # ---------------------------------------------------------------------------
 info "Installation des paquets système..."
 apt-get update -qq
-apt-get install -y -qq python3 python3-pip python3-venv git curl
+apt-get install -y -qq python3 python3-pip python3-venv git curl openssh-client
 
 # Vérifie que les binaires sont bien dans le PATH
 for bin in python3 git curl; do
