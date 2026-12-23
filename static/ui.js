@@ -35,7 +35,7 @@ function showAuth() {
   showNewKey("");
   closeTotpSetup();
   say($("key-form").querySelector(".message"), "");
-  $("app").hidden = $("logout").hidden = true;
+  $("app").hidden = $("logout").hidden = $("service").hidden = true;
   $("auth").hidden = false;
   $("auth-title").textContent = configured ? "Connexion" : "Première connexion";
   $("auth-help").textContent = configured ? ""
@@ -63,6 +63,7 @@ function addDeleteButton(row, name, question, message, remove) {
       await loadConfig();
     } catch (error) {
       say(message, error.message);
+      if (!$("app").hidden) loadService();  // le tunnel a pu tomber
       button.disabled = false;
     }
   });
@@ -173,6 +174,23 @@ function closeTotpSetup() {
   $("totp-secret").value = "";
 }
 
+const SERVICE_STATES = {
+  active: ["Tunnel démarré", "ok"],
+  activating: ["Tunnel en cours de démarrage", "wait"],
+  reloading: ["Tunnel en cours de démarrage", "wait"],
+  deactivating: ["Tunnel en cours d'arrêt", "wait"],
+  inactive: ["Tunnel arrêté", "bad"],
+  failed: ["Tunnel en panne", "bad"],
+};
+
+async function loadService() {
+  const badge = $("service");
+  let state;
+  try { ({ state } = await api("service", null, "GET")); } catch { /* état inconnu */ }
+  [badge.textContent, badge.className] = SERVICE_STATES[state] || ["État du tunnel inconnu", "wait"];
+  badge.hidden = $("app").hidden;
+}
+
 let gitTimer;
 async function watchGit() {
   clearTimeout(gitTimer);
@@ -190,6 +208,7 @@ async function loadConfig() {
   $("raw-view").textContent = raw;
   $("auth").hidden = true;
   $("app").hidden = $("logout").hidden = false;
+  await loadService();
 }
 
 function showView(raw) {
@@ -210,6 +229,7 @@ function onSubmit(form, action) {
       await action(form, message);
     } catch (error) {
       say(message, error.message);
+      if (!$("app").hidden) loadService();  // le tunnel a pu tomber
     } finally {
       button.disabled = false;
     }

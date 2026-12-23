@@ -18,7 +18,7 @@ from admin import describe_keys, generate_key, remove_key
 from auth import came_through_tunnel
 from config import CONFIG_YML, ENV_FILE
 from ingress import (
-    InvalidRuleError, UnreachableTargetError, add_ingress, check_config,
+    InvalidRuleError, UnreachableTargetError, add_ingress, check_config, service_state,
     delete_ingress, list_ingress, send_to_git,
 )
 
@@ -304,3 +304,8 @@ def totp_confirm(body: TotpConfirm):
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     return {"configured": True}
+
+
+@router.get("/api/service", dependencies=[Depends(require_session)])
+def tunnel_service():
+    return {"state": service_state()}

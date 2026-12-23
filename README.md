@@ -39,6 +39,8 @@ Adresse : `http://<ip-de-la-machine>:8000/ui`
 
 Elle a trois onglets : **Règles**, **Accès** (clés d'API et TOTP) et **Copie sur Git**.
 
+Un voyant en haut de la page indique si le tunnel est démarré, arrêté ou en panne. Il est mis à jour au chargement, avec « Actualiser » et après chaque modification.
+
 Elle permet de consulter et de filtrer les règles, de lire `config.yml` en brut, de le faire vérifier par `cloudflared tunnel ingress validate` et d'ajouter une règle. Elle permet aussi de créer des clés d'API (nom, droits et durée : 3 mois, 6 mois, 1 an ou sans expiration) ; la clé n'est affichée qu'une fois. Règles et clés peuvent y être supprimées, après confirmation. L'ajout d'une règle passe par les mêmes vérifications que l'API.
 
 **Première connexion** : la page demande de choisir un identifiant et un mot de passe. Ils sont enregistrés dans `/etc/cloudflare-manager/.env` (`UI_USER` et `UI_PASSWORD_HASH`), le mot de passe uniquement sous forme de hash.

@@ -153,6 +153,18 @@ def _restart_cloudflared():
         )
 
 
+def service_state() -> str:
+    """État systemd du tunnel : active, inactive, failed, activating… ou unknown."""
+    try:
+        result = subprocess.run(
+            ["systemctl", "is-active", CLOUDFLARED_SVC],
+            capture_output=True, text=True, timeout=5
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    return result.stdout.strip() or "unknown"
+
+
 def _read_raw() -> str:
     with open(CONFIG_YML, "r") as f:
         return f.read()
