@@ -37,7 +37,9 @@ CLOUDFLARED_BIN=cloudflared
 
 Adresse : `http://<ip-de-la-machine>:8000/ui`
 
-Elle permet de consulter les règles, de lire `config.yml` en brut, de le faire vérifier par `cloudflared tunnel ingress validate` et d'ajouter une règle. Elle permet aussi de créer des clés d'API (nom, droits et durée : 3 mois, 6 mois, 1 an ou sans expiration) ; la clé n'est affichée qu'une fois. Règles et clés peuvent y être supprimées, après confirmation. L'ajout d'une règle passe par les mêmes vérifications que l'API.
+Elle a trois onglets : **Règles**, **Accès** (clés d'API et TOTP) et **Copie sur Git**.
+
+Elle permet de consulter et de filtrer les règles, de lire `config.yml` en brut, de le faire vérifier par `cloudflared tunnel ingress validate` et d'ajouter une règle. Elle permet aussi de créer des clés d'API (nom, droits et durée : 3 mois, 6 mois, 1 an ou sans expiration) ; la clé n'est affichée qu'une fois. Règles et clés peuvent y être supprimées, après confirmation. L'ajout d'une règle passe par les mêmes vérifications que l'API.
 
 **Première connexion** : la page demande de choisir un identifiant et un mot de passe. Ils sont enregistrés dans `/etc/cloudflare-manager/.env` (`UI_USER` et `UI_PASSWORD_HASH`), le mot de passe uniquement sous forme de hash.
 
@@ -192,7 +194,7 @@ curl -s -X DELETE http://localhost:8000/ingress/wiki-projet1.yoops.org \
 
 Pour un script, utilisez une clé d'API. Pour un agent, donnez plutôt un code à 6 chiffres : il ouvre un accès de 10 minutes, limité à `/ingress`.
 
-**Initialisation** : page `/ui`, section « Code pour les agents (TOTP) ». Scannez le QR code, puis confirmez avec le code affiché. « Réinitialiser » remplace l'ancien secret et coupe les accès en cours.
+**Initialisation** : page `/ui`, onglet « Accès », section « Code pour les agents (TOTP) ». Scannez le QR code, puis confirmez avec le code affiché. « Réinitialiser » remplace l'ancien secret et coupe les accès en cours.
 
 **Utilisation par l'agent** : échanger le code contre un jeton, puis l'utiliser comme une clé d'API.
 
@@ -216,7 +218,7 @@ curl -s -X POST http://localhost:8000/auth/totp \
 
 Après chaque modification réussie, `config.yml` est envoyé dans un dépôt Git **privé**. Si le tunnel ne redémarre pas, rien n'est envoyé.
 
-Mise en place, dans la page `/ui`, section « Copie sur Git » :
+Mise en place, dans la page `/ui`, onglet « Copie sur Git » :
 
 1. Saisir l'adresse du dépôt. Un dépôt GitHub public est refusé.
 2. Copier la clé affichée dans les *Deploy keys* du dépôt, en cochant « Allow write access ».
