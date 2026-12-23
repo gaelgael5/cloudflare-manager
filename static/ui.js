@@ -115,6 +115,7 @@ function showTab(name) {
 function openTab(tab) {
   const name = tab.id.replace("tab-", "");
   history.replaceState(null, "", "#" + name);  // garde l'onglet au rechargement
+  say($("app-message"), "");
   showTab(name);
 }
 
